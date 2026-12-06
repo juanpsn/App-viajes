@@ -145,7 +145,7 @@ async function fs(path, body, retry = true) {
     if (e.status === 401 && retry) { await token(true); return fs(path, body, false); }
     if (e.status === 403) {
       if (/has not been used|is disabled|SERVICE_DISABLED/i.test(e.message)) throw new Error('Firestore no está activado en el proyecto (o se está activando: probá en unos minutos).');
-      throw new Error(`Firestore rechazó el acceso: revisá las reglas de seguridad. (${e.message.slice(0, 120)})`);
+      throw Object.assign(new Error(`Firestore rechazó el acceso: revisá las reglas de seguridad. (${e.message.slice(0, 120)})`), { denied: true });
     }
     if (e.status === 404 && /database/i.test(e.message)) throw new Error('Falta crear la base de datos Firestore en el proyecto.');
     throw e;
@@ -175,12 +175,23 @@ async function push() {
     });
     wkeys.push(k);
   }
+  // commit aplica las reglas de seguridad y es atómico: si una escritura se rechaza
+  // (porque el servidor ya tiene una versión más nueva), falla el lote entero.
+  // En ese caso se reintenta de a una; las rechazadas quedan pendientes y la
+  // bajada (pull) las resuelve trayendo la versión del servidor.
   const done = new Set();
+  const commit = (ws) => fs(`${dbPath()}:commit`, { writes: ws });
   for (let i = 0; i < writes.length; i += 400) {
-    const res = await fs(`${dbPath()}:batchWrite`, { writes: writes.slice(i, i + 400) });
-    // Un rechazo (código 7) significa normalmente que el servidor ya tiene una versión
-    // más nueva: queda pendiente y la bajada (pull) lo resuelve trayendo esa versión.
-    (res.status || []).forEach((x, j) => { if (!x.code) done.add(wkeys[i + j]); });
+    const chunk = writes.slice(i, i + 400);
+    try {
+      await commit(chunk);
+      chunk.forEach((_, j) => done.add(wkeys[i + j]));
+    } catch (e) {
+      if (!e.denied) throw e;
+      for (let j = 0; j < chunk.length; j++) {
+        try { await commit([chunk[j]]); done.add(wkeys[i + j]); } catch (e2) { if (!e2.denied) throw e2; }
+      }
+    }
   }
   // Sacar de la bandeja sólo lo subido que no se volvió a tocar mientras tanto.
   const now = read(LS.outbox, {});
@@ -277,6 +288,8 @@ export async function diagnose() {
   await probe('Consulta', `${me}:runQuery`, 'POST', { structuredQuery: { from: [{ collectionId: 'records' }], limit: 1 } });
   await probe('Consulta ordenada', `${me}:runQuery`, 'POST', { structuredQuery: { from: [{ collectionId: 'records' }], orderBy: [{ field: { fieldPath: 'serverAt' }, direction: 'ASCENDING' }], limit: 1 } });
   await probe('Escribir 1 doc', `${me}/records/diag__x`, 'PATCH', { fields: { store: { stringValue: 'diag' }, id: { stringValue: 'x' }, deleted: { booleanValue: true }, updatedAt: { timestampValue: new Date().toISOString() } } });
+  await probe('Escribir en lote', `${docs}:commit`, 'POST', { writes: [{ update: { name: `${dbPath()}/users/${s.user}/records/diag__x`, fields: { store: { stringValue: 'diag' }, id: { stringValue: 'x' }, deleted: { booleanValue: true }, updatedAt: { timestampValue: new Date().toISOString() } } }, updateTransforms: [{ fieldPath: 'serverAt', setToServerValue: 'REQUEST_TIME' }] }] });
+  await probe('Borrar prueba', `${me}/records/diag__x`, 'DELETE');
   line('Pendientes', pending());
   line('Último error', lastError || '—');
   return out.join('\n');
