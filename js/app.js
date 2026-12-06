@@ -1,6 +1,7 @@
 import { repo } from './repo.js';
 import { persistent } from './db.js';
-import { toast, actionSheet } from './ui.js';
+import { toast, actionSheet, form, confirmBox } from './ui.js';
+import * as sync from './sync.js';
 import { editRates } from './money.js';
 import { renderTrips, editTrip } from './views/trips.js';
 import { renderItinerary } from './views/itinerary.js';
@@ -53,6 +54,7 @@ async function route(navigated = false) {
 $('#menuBtn').onclick = async () => {
   const actions = [];
   if (state.trip) actions.push({ id: 'edit', label: '✏️  Editar este viaje' }, { id: 'rates', label: '💱  Cotizaciones del viaje' });
+  if (sync.configured()) actions.push({ id: 'sync', label: sync.session() ? '☁️  Sincronización' : '☁️  Activar sincronización' });
   actions.push(
     { id: 'export', label: '⬇️  Descargar respaldo (JSON)' },
     { id: 'import', label: '⬆️  Restaurar respaldo' },
@@ -63,8 +65,69 @@ $('#menuBtn').onclick = async () => {
   if (op === 'rates') { await editRates(state.trip); route(); }
   if (op === 'export') exportBackup();
   if (op === 'import') importBackup();
-  if (op === 'about') toast('Tus datos se guardan sólo en este dispositivo. Hacé respaldos seguido.');
+  if (op === 'sync') syncMenu();
+  if (op === 'about') toast(sync.session()
+    ? `Versión ${APP_VERSION}. Sincronizada con ${sync.session().email}.`
+    : `Versión ${APP_VERSION}. Tus datos están sólo en este dispositivo: activá la sincronización o hacé respaldos.`);
 };
+
+const APP_VERSION = '1.7.0';
+
+// Sincronización
+const hhmm = (iso) => iso ? new Intl.DateTimeFormat('es-UY', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : 'nunca';
+
+async function runSync() {
+  try {
+    await sync.syncNow({ manual: true });
+    toast('Sincronizado ✓');
+  } catch (e) { toast(e.message); }
+  route();
+}
+
+async function syncMenu() {
+  const s = sync.session();
+  if (s) {
+    const n = sync.pending();
+    const title = `${s.email} · última: ${hhmm(sync.lastSync())}${n ? ` · ${n} sin subir` : ''}`;
+    const op = await actionSheet(title, [
+      { id: 'now', label: '🔄  Sincronizar ahora' },
+      { id: 'out', label: '🚪  Cerrar sesión en este dispositivo' },
+    ]);
+    if (op === 'now') return runSync();
+    if (op === 'out') {
+      const msg = n
+        ? `Hay ${n} cambios sin subir que se van a quedar sólo en este dispositivo. ¿Cerrar sesión igual?`
+        : 'Los viajes quedan en este dispositivo, pero dejan de sincronizarse. ¿Cerrar sesión?';
+      if (await confirmBox(msg)) { sync.signOut(); toast('Sesión cerrada'); }
+    }
+    return;
+  }
+  const mode = await actionSheet('Sincronización', [
+    { id: 'in', label: '🔑  Entrar con mi cuenta' },
+    { id: 'up', label: '✨  Crear cuenta (primera vez)' },
+  ]);
+  if (!mode) return;
+  const res = await form({
+    title: mode === 'up' ? 'Crear cuenta' : 'Entrar',
+    submitLabel: mode === 'up' ? 'Crear cuenta' : 'Entrar',
+    fields: [
+      { name: 'email', label: 'Mail', type: 'email', required: true, full: true },
+      { name: 'password', label: mode === 'up' ? 'Contraseña nueva (mínimo 6 caracteres)' : 'Contraseña', type: 'password', required: true, full: true },
+    ],
+  });
+  if (!res) return;
+  toast('Conectando…');
+  try {
+    if (mode === 'up') {
+      const r = await sync.signUp(res.email, res.password);
+      if (r === 'confirm') return toast('Te mandamos un mail: confirmalo y después tocá «Entrar».');
+    } else {
+      await sync.signIn(res.email, res.password);
+    }
+    toast('Sincronización activada ✓');
+  } catch (e) { toast(e.message); }
+  route();
+}
 
 async function exportBackup() {
   const data = await repo.exportAll();
@@ -119,4 +182,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 navigator.storage?.persist?.().catch(() => {});
 
 addEventListener('hashchange', () => route(true));
+sync.startSync((ev) => {
+  if (ev === 'changed' && !document.getElementById('sheet').open) route();
+  if (ev === 'expired') toast('La sesión de sincronización venció: volvé a entrar desde ⋯');
+});
 route(true).then(() => { if (!persistent) toast('Modo vista previa: los datos se borran al cerrar la página.'); });
