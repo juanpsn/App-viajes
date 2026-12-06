@@ -1,9 +1,9 @@
-// Sincronización con Supabase (sin librerías: Auth y REST con fetch).
+// Sincronización con Firebase (sin librerías: Auth y Firestore por REST con fetch).
 //
 // Cómo funciona:
 // - Cada cambio local (guardar o borrar) queda anotado en una "bandeja de salida".
 // - Al sincronizar se suben esos cambios y se bajan los que llegaron al servidor
-//   desde la última vez (según server_at).
+//   desde la última vez (según serverAt, la hora del servidor).
 // - Si dos dispositivos editan lo mismo, gana la edición más reciente (updatedAt).
 // - Todo sigue funcionando sin conexión: los cambios se suben cuando vuelve.
 import { db, STORES } from './db.js';
@@ -13,9 +13,8 @@ const LS = { session: 'pv-sync-session', outbox: 'pv-sync-outbox', cursor: 'pv-s
 const read = (k, d = null) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
 const ts = (s) => Date.parse(s || 0) || 0;
-const base = () => SYNC.url.replace(/\/+$/, '');
 
-export const configured = () => !!(SYNC.url && SYNC.key);
+export const configured = () => !!(SYNC.apiKey && SYNC.projectId);
 export const session = () => read(LS.session);
 export const lastSync = () => read(LS.last);
 export const pending = () => Object.keys(read(LS.outbox, {})).length;
@@ -49,43 +48,46 @@ async function markAllDirty() {
 
 const splitKey = (k) => { const i = k.indexOf('/'); return [k.slice(0, i), k.slice(i + 1)]; };
 
-// ---------- Autenticación ----------
-const AUTH_MSGS = [
-  [/invalid login credentials/i, 'Mail o contraseña incorrectos.'],
-  [/email not confirmed/i, 'Falta confirmar el mail: revisá tu correo y tocá el enlace.'],
-  [/already registered|already exists/i, 'Ya hay una cuenta con ese mail: usá «Entrar».'],
-  [/password.*(at least|short|6)/i, 'La contraseña tiene que tener al menos 6 caracteres.'],
-  [/signups? not allowed|signup.*disabled/i, 'No se permiten cuentas nuevas en esta app.'],
-  [/rate limit|too many/i, 'Demasiados intentos. Esperá un rato y probá de nuevo.'],
-  [/invalid.*email|email.*invalid/i, 'El mail no es válido.'],
-];
+// ---------- Autenticación (Firebase Auth por REST) ----------
+const H = () => ({
+  auth: SYNC.hosts?.auth || 'https://identitytoolkit.googleapis.com',
+  token: SYNC.hosts?.token || 'https://securetoken.googleapis.com',
+  store: SYNC.hosts?.firestore || 'https://firestore.googleapis.com',
+});
 
-async function auth(path, body) {
+const AUTH_MSGS = {
+  INVALID_LOGIN_CREDENTIALS: 'Mail o contraseña incorrectos.',
+  INVALID_PASSWORD: 'Mail o contraseña incorrectos.',
+  EMAIL_NOT_FOUND: 'No hay una cuenta con ese mail: usá «Crear cuenta».',
+  EMAIL_EXISTS: 'Ya hay una cuenta con ese mail: usá «Entrar».',
+  WEAK_PASSWORD: 'La contraseña tiene que tener al menos 6 caracteres.',
+  INVALID_EMAIL: 'El mail no es válido.',
+  MISSING_PASSWORD: 'Falta la contraseña.',
+  TOO_MANY_ATTEMPTS_TRY_LATER: 'Demasiados intentos. Esperá un rato y probá de nuevo.',
+  OPERATION_NOT_ALLOWED: 'El acceso con mail y contraseña no está activado en Firebase.',
+  ADMIN_ONLY_OPERATION: 'No se permiten cuentas nuevas en esta app.',
+  USER_DISABLED: 'Esta cuenta está deshabilitada.',
+  API_KEY_INVALID: 'La configuración de Firebase no es válida (apiKey).',
+};
+
+async function call(url, body, headers = {}) {
   let r;
   try {
-    r = await fetch(`${base()}/auth/v1/${path}`, {
-      method: 'POST',
-      headers: { apikey: SYNC.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   } catch { throw Object.assign(new Error('Sin conexión con el servidor.'), { network: true }); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const raw = j.msg || j.error_description || j.message || j.error || `Error ${r.status}`;
-    const msg = AUTH_MSGS.find(([re]) => re.test(raw))?.[1] || raw;
-    throw Object.assign(new Error(msg), { status: r.status });
+    const raw = (Array.isArray(j) ? j[0]?.error : j.error)?.message || `Error ${r.status}`;
+    const code = String(raw).split(/[ :]/)[0];
+    throw Object.assign(new Error(AUTH_MSGS[code] || raw), { status: r.status, code });
   }
   return j;
 }
 
-function keep(j) {
-  const s = {
-    access: j.access_token,
-    refresh: j.refresh_token,
-    exp: Date.now() + (j.expires_in || 3600) * 1000,
-    user: j.user?.id,
-    email: j.user?.email,
-  };
+const authCall = (op, body) => call(`${H().auth}/v1/accounts:${op}?key=${SYNC.apiKey}`, { ...body, returnSecureToken: true });
+
+function keep({ idToken, refreshToken, expiresIn, localId, email }) {
+  const s = { access: idToken, refresh: refreshToken, exp: Date.now() + (Number(expiresIn) || 3600) * 1000, user: localId, email };
   write(LS.session, s);
   return s;
 }
@@ -97,15 +99,13 @@ async function startFresh() {
 }
 
 export async function signIn(email, password) {
-  keep(await auth('token?grant_type=password', { email, password }));
+  keep(await authCall('signInWithPassword', { email, password }));
   return startFresh();
 }
 
-/** Devuelve 'ok' si quedó logueado, o 'confirm' si hay que confirmar el mail primero. */
+/** Crea la cuenta y queda logueado. Devuelve 'ok'. */
 export async function signUp(email, password) {
-  const j = await auth('signup', { email, password });
-  if (!j.access_token) return 'confirm';
-  keep(j);
+  keep(await authCall('signUp', { email, password }));
   await startFresh();
   return 'ok';
 }
@@ -121,8 +121,8 @@ async function token(force = false) {
   if (!s) throw new Error('No iniciaste sesión.');
   if (force || Date.now() > s.exp - 60_000) {
     try {
-      const j = await auth('token?grant_type=refresh_token', { refresh_token: s.refresh });
-      s = keep({ ...j, user: j.user || { id: s.user, email: s.email } });
+      const j = await call(`${H().token}/v1/token?key=${SYNC.apiKey}`, { grant_type: 'refresh_token', refresh_token: s.refresh });
+      s = keep({ idToken: j.id_token, refreshToken: j.refresh_token, expiresIn: j.expires_in, localId: j.user_id || s.user, email: s.email });
     } catch (e) {
       if (e.status >= 400 && e.status < 500) { signOut(); notify?.('expired'); throw new Error('La sesión venció: volvé a entrar.'); }
       throw e;
@@ -131,22 +131,22 @@ async function token(force = false) {
   return s;
 }
 
-// ---------- Datos ----------
-async function rest(path, opts = {}, retry = true) {
+// ---------- Datos (Firestore por REST) ----------
+// Cada registro es un documento en users/{uid}/records/{store}__{id}
+// con: store, id, data (JSON como texto), deleted, updatedAt y serverAt (hora del servidor).
+const dbPath = () => `projects/${SYNC.projectId}/databases/(default)/documents`;
+const docId = (store, id) => `${store}__${String(id).replace(/\//g, '_')}`;
+
+async function fs(path, body, retry = true) {
   const s = await token();
-  let r;
   try {
-    r = await fetch(`${base()}/rest/v1/${path}`, {
-      ...opts,
-      headers: { apikey: SYNC.key, Authorization: `Bearer ${s.access}`, 'Content-Type': 'application/json', ...opts.headers },
-    });
-  } catch { throw Object.assign(new Error('Sin conexión con el servidor.'), { network: true }); }
-  if (r.status === 401 && retry) { await token(true); return rest(path, opts, false); }
-  if (!r.ok) {
-    const j = await r.json().catch(() => ({}));
-    throw new Error(j.message || `Error del servidor (${r.status})`);
+    return await call(`${H().store}/v1/${path}`, body, { Authorization: `Bearer ${s.access}` });
+  } catch (e) {
+    if (e.status === 401 && retry) { await token(true); return fs(path, body, false); }
+    if (e.status === 403) throw new Error('Firestore rechazó el acceso: revisá las reglas de seguridad.');
+    if (e.status === 404 && /database/i.test(e.message)) throw new Error('Falta crear la base de datos Firestore en el proyecto.');
+    throw e;
   }
-  return r.status === 204 || r.headers.get('content-length') === '0' ? null : r.json().catch(() => null);
 }
 
 async function push() {
@@ -154,45 +154,68 @@ async function push() {
   const keys = Object.keys(snap);
   if (!keys.length) return 0;
   const { user } = session();
-  const rows = [];
+  const writes = [], wkeys = [];
   for (const k of keys) {
     const [store, id] = splitKey(k);
     if (!STORES.includes(store)) continue;
     const rec = snap[k].d ? null : await db.get(store, id);
-    if (rec) rows.push({ user_id: user, store, id, data: rec, deleted: false, updated_at: rec.updatedAt || new Date().toISOString() });
-    else rows.push({ user_id: user, store, id, data: null, deleted: true, updated_at: snap[k].d || new Date().toISOString() });
-  }
-  for (let i = 0; i < rows.length; i += 200) {
-    await rest('records?on_conflict=user_id,store,id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(rows.slice(i, i + 200)),
+    const fields = {
+      store: { stringValue: store },
+      id: { stringValue: id },
+      deleted: { booleanValue: !rec },
+      data: rec ? { stringValue: JSON.stringify(rec) } : { nullValue: null },
+      updatedAt: { timestampValue: rec?.updatedAt || snap[k].d || new Date().toISOString() },
+    };
+    writes.push({
+      update: { name: `${dbPath()}/users/${user}/records/${docId(store, id)}`, fields },
+      updateTransforms: [{ fieldPath: 'serverAt', setToServerValue: 'REQUEST_TIME' }],
     });
+    wkeys.push(k);
   }
-  // Sacar de la bandeja sólo lo que no se volvió a tocar mientras subíamos.
+  const done = new Set();
+  for (let i = 0; i < writes.length; i += 400) {
+    const res = await fs(`${dbPath()}:batchWrite`, { writes: writes.slice(i, i + 400) });
+    // Un rechazo (código 7) significa normalmente que el servidor ya tiene una versión
+    // más nueva: queda pendiente y la bajada (pull) lo resuelve trayendo esa versión.
+    (res.status || []).forEach((x, j) => { if (!x.code) done.add(wkeys[i + j]); });
+  }
+  // Sacar de la bandeja sólo lo subido que no se volvió a tocar mientras tanto.
   const now = read(LS.outbox, {});
-  for (const k of keys) if (now[k]?.t === snap[k].t) delete now[k];
+  for (const k of done) if (now[k]?.t === snap[k].t) delete now[k];
   write(LS.outbox, now);
-  return rows.length;
+  return done.size;
 }
 
+const val = (f) => f && (f.stringValue ?? f.timestampValue ?? f.booleanValue ?? null);
+
 async function pull() {
+  const { user } = session();
   const cursor = read(LS.cursor);
-  // Un margen de un minuto evita perder cambios que llegaron casi al mismo tiempo.
-  let since = cursor ? new Date(ts(cursor) - 60_000).toISOString() : null;
-  let maxAt = cursor, changed = 0;
+  // Un minuto de margen evita perder cambios que llegaron casi al mismo tiempo.
+  const since = cursor ? new Date(ts(cursor) - 60_000).toISOString() : null;
+  let maxAt = cursor, changed = 0, after = null;
   const outbox = read(LS.outbox, {});
   const resolved = []; // pendientes que el servidor ya tiene en una versión más nueva
   for (;;) {
-    const q = 'records?select=store,id,data,deleted,updated_at,server_at&order=server_at.asc,id.asc&limit=1000'
-      + (since ? `&server_at=gt.${encodeURIComponent(since)}` : '');
-    const rows = (await rest(q)) || [];
-    for (const r of rows) {
-      if (ts(r.server_at) > ts(maxAt)) maxAt = r.server_at;
+    const q = {
+      from: [{ collectionId: 'records' }],
+      orderBy: [{ field: { fieldPath: 'serverAt' }, direction: 'ASCENDING' }, { field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+      limit: 500,
+    };
+    if (since) q.where = { fieldFilter: { field: { fieldPath: 'serverAt' }, op: 'GREATER_THAN', value: { timestampValue: since } } };
+    if (after) q.startAt = { values: [{ timestampValue: after.at }, { referenceValue: after.name }], before: false };
+    const res = await fs(`${dbPath()}/users/${user}:runQuery`, { structuredQuery: q });
+    const docs = (res || []).map((x) => x.document).filter(Boolean);
+    for (const d of docs) {
+      const f = d.fields || {};
+      const r = { store: val(f.store), id: val(f.id), deleted: !!val(f.deleted), updatedAt: val(f.updatedAt), serverAt: val(f.serverAt) };
+      if (ts(r.serverAt) > ts(maxAt)) maxAt = r.serverAt;
       if (!STORES.includes(r.store)) continue;
+      let data = null;
+      if (!r.deleted) { try { data = JSON.parse(val(f.data)); } catch { continue; } }
       const key = `${r.store}/${r.id}`;
       const cur = await db.get(r.store, r.id);
-      const remoteAt = r.deleted ? ts(r.updated_at) : ts(r.data?.updatedAt || r.updated_at);
+      const remoteAt = ts(data?.updatedAt || r.updatedAt);
       const pend = outbox[key];
       if (pend) {
         const localAt = pend.d ? ts(pend.d) : ts(cur?.updatedAt);
@@ -201,13 +224,14 @@ async function pull() {
       }
       if (r.deleted) {
         if (cur && ts(cur.updatedAt) <= remoteAt) { await db.delete(r.store, r.id); changed++; }
-      } else if (r.data && (!cur || remoteAt > ts(cur.updatedAt))) {
-        await db.put(r.store, r.data);
+      } else if (!cur || remoteAt > ts(cur.updatedAt)) {
+        await db.put(r.store, data);
         changed++;
       }
     }
-    if (rows.length < 1000) break;
-    since = rows.at(-1).server_at;
+    if (docs.length < 500) break;
+    const last = docs.at(-1);
+    after = { at: val(last.fields.serverAt), name: last.name };
   }
   if (resolved.length) {
     const now = read(LS.outbox, {});

@@ -119,8 +119,7 @@ async function syncMenu() {
   toast('Conectando…');
   try {
     if (mode === 'up') {
-      const r = await sync.signUp(res.email, res.password);
-      if (r === 'confirm') return toast('Te mandamos un mail: confirmalo y después tocá «Entrar».');
+      await sync.signUp(res.email, res.password);
     } else {
       await sync.signIn(res.email, res.password);
     }

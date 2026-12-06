@@ -1,0 +1,17 @@
+rules_version = '2';
+
+// Portal Viajes: cada usuario sólo lee y escribe sus propios registros.
+// Se pegan en Firebase → Firestore Database → Reglas → Publicar.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/records/{recordId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      allow read, delete: if isOwner();
+      allow create: if isOwner();
+      // Si llega una versión más vieja que la guardada (otro dispositivo editó después), se rechaza.
+      allow update: if isOwner() && request.resource.data.updatedAt >= resource.data.updatedAt;
+    }
+  }
+}
