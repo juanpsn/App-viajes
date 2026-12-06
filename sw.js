@@ -1,7 +1,7 @@
 // Service worker: guarda la app completa en caché para usarla sin conexión.
 // Al publicar una versión nueva, subí VERSION: el navegador baja la nueva
 // versión en segundo plano y la app ofrece "Actualizar".
-const VERSION = 'v1.7.5';
+const VERSION = 'v1.8.0';
 const CACHE = `portal-viajes-${VERSION}`;
 
 const APP_SHELL = [
@@ -30,6 +30,11 @@ const APP_SHELL = [
   './js/views/expenses.js',
   './js/views/bookings.js',
   './js/views/checklist.js',
+  './fonts/Barlow-Regular.woff',
+  './fonts/Barlow-Medium.woff',
+  './fonts/Barlow-SemiBold.woff',
+  './fonts/BarlowCondensed-SemiBold.woff',
+  './fonts/BarlowCondensed-Bold.woff',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

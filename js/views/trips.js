@@ -1,6 +1,6 @@
 import { repo } from '../repo.js';
 import { form, emptyState, fab, toast } from '../ui.js';
-import { esc, fmtDate, daysUntil, CURRENCIES, fmtMoney, flag } from '../utils.js';
+import { esc, fmtDate, fmtDay, daysUntil, daysBetween, CURRENCIES, fmtMoney, flag } from '../utils.js';
 import { expenseTotal } from './expenses.js';
 import { planSummary } from '../money.js';
 
@@ -57,20 +57,40 @@ export async function renderTrips({ el, refresh }) {
       const dests = await repo.list('destinations', t.id);
       const firstDate = (c) => dests.filter((d) => d.countryId === c.id).map((d) => d.startDate).filter(Boolean).sort()[0] || '9999';
       countries.sort((a, b) => firstDate(a).localeCompare(firstDate(b)));
-      const where = countries.length
-        ? countries.map((c) => `${flag(c.code)} ${esc(c.name)}`).join(' · ') + (dests.length ? ` <span class="muted">(${dests.length} destinos)</span>` : '')
-        : esc(t.destination || 'Sin destinos');
+      const names = countries.length ? countries.map((c) => esc(c.name)).join(', ') : esc(t.destination || 'Sin destinos todavía');
+      const flags = countries.map((c) => flag(c.code)).join(' ');
       const pct = t.budget ? Math.min(100, Math.round((spent / t.budget) * 100)) : null;
       const status = countdown(t);
-      return `<a class="card trip-card" href="#/viaje/${t.id}/itinerario">
-        <div class="trip-top"><h3>${esc(t.name)}</h3>${status ? `<span class="chip ${status === 'Terminado' ? 'muted' : ''}">${status}</span>` : ''}</div>
-        <p class="muted">${where}</p><p class="small muted">${t.startDate ? `${fmtDate(t.startDate)}${t.endDate ? ' – ' + fmtDate(t.endDate) : ''}` : ''}</p>
-        ${pct !== null ? `<div class="bar"><i style="width:${pct}%" class="${spent > t.budget ? 'over' : ''}"></i></div>
-          <p class="small muted">${fmtMoney(spent, t.currency)} de ${fmtMoney(t.budget, t.currency)}${due > 0.005 ? ` · <span class="warn-text">falta pagar ${fmtMoney(due, t.currency)}</span>` : ''}</p>`
-          : spent ? `<p class="small muted">Costo estimado ${fmtMoney(spent, t.currency)}${due > 0.005 ? ` · <span class="warn-text">falta pagar ${fmtMoney(due, t.currency)}</span>` : ''}</p>` : ''}
+      const done = status === 'Terminado';
+      const live = status === 'En curso' || status === 'Sale hoy';
+      const nDays = daysBetween(t.startDate, t.endDate).length;
+      const yr = (d) => (d ? d.slice(0, 4) : '');
+      const money = pct !== null
+        ? `<div class="bar"><i style="width:${pct}%" class="${spent > t.budget ? 'over' : ''}"></i></div>
+           <p class="small">${fmtMoney(spent, t.currency)} <span class="muted">de ${fmtMoney(t.budget, t.currency)}</span>${due > 0.005 ? ` · <span class="warn-text">falta pagar ${fmtMoney(due, t.currency)}</span>` : ''}</p>`
+        : spent ? `<p class="small"><span class="muted">Costo estimado</span> ${fmtMoney(spent, t.currency)}${due > 0.005 ? `<br><span class="warn-text">Falta pagar ${fmtMoney(due, t.currency)}</span>` : ''}</p>` : '';
+      const html = `<a class="ticket ${done ? 'past' : ''} ${live ? 'live' : ''}" href="#/viaje/${t.id}/itinerario">
+        <div class="t-main">
+          <div class="t-top">${flags ? `<span class="t-flags">${flags}</span>` : '<span></span>'}${status ? `<span class="chip ${done ? 'muted' : live ? 'now' : ''}">${status}</span>` : ''}</div>
+          <h3>${esc(t.name)}</h3>
+          <p class="muted">${names}${dests.length ? ` · ${dests.length} destinos` : ''}</p>
+        </div>
+        ${t.startDate ? `<div class="t-stub">
+          <div><span>Sale</span><strong>${fmtDay(t.startDate)}</strong><em>${yr(t.startDate)}</em></div>
+          ${t.endDate ? `<div><span>Vuelve</span><strong>${fmtDay(t.endDate)}</strong><em>${yr(t.endDate)}</em></div>` : ''}
+          ${nDays ? `<div class="t-days"><span>Días</span><strong>${nDays}</strong></div>` : ''}
+        </div>` : ''}
+        ${money ? `<div class="t-money">${money}</div>` : ''}
       </a>`;
+      return { html, done };
     }));
-    el.innerHTML = `<div class="list">${cards.join('')}</div>${seedBox}${fab('Nuevo viaje')}`;
+    const next = cards.filter((c) => !c.done).map((c) => c.html).join('');
+    const past = cards.filter((c) => c.done).map((c) => c.html).reverse().join('');
+    const both = next && past;
+    el.innerHTML = `${both ? '<h2 class="group">Próximos y en curso</h2>' : ''}<div class="list">${next}</div>
+      ${past ? `${both ? '<h2 class="group">Viajes anteriores</h2>' : ''}<div class="list">${past}</div>` : ''}
+      ${seedBox}${fab('Nuevo viaje')}`;
+
   }
   el.querySelectorAll('[data-seed]').forEach((b) => {
     b.onclick = async () => { const n = await repo.importAll(seed); toast(`Cargados ${n} registros`); refresh(); };
