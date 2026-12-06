@@ -20,6 +20,8 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
+const APP_VERSION = '1.7.3';
+$('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
 async function route(navigated = false) {
@@ -35,6 +37,7 @@ async function route(navigated = false) {
     $('#backBtn').hidden = false;
     $('#backBtn').href = sub ? `#/viaje/${id}/${tab}` : '#/';
     $('#tabs').hidden = false;
+    $('#ver').hidden = true;
     document.querySelectorAll('#tabs a').forEach((a) => {
       a.href = `#/viaje/${id}/${a.dataset.tab}`;
       a.classList.toggle('active', a.dataset.tab === tab);
@@ -46,6 +49,7 @@ async function route(navigated = false) {
     $('#title').textContent = 'Portal Viajes';
     $('#backBtn').hidden = true;
     $('#tabs').hidden = true;
+    $('#ver').hidden = false;
     await renderTrips({ el, refresh: route });
   }
 }
@@ -60,7 +64,7 @@ $('#menuBtn').onclick = async () => {
     { id: 'import', label: '⬆️  Restaurar respaldo' },
     { id: 'about', label: 'ℹ️  Acerca de la app' },
   );
-  const op = await actionSheet('Opciones', actions);
+  const op = await actionSheet(`Opciones · v${APP_VERSION}`, actions);
   if (op === 'edit') { if (await editTrip(state.trip) === 'deleted') location.hash = '#/'; else route(); }
   if (op === 'rates') { await editRates(state.trip); route(); }
   if (op === 'export') exportBackup();
@@ -71,7 +75,6 @@ $('#menuBtn').onclick = async () => {
     : `Versión ${APP_VERSION}. Tus datos están sólo en este dispositivo: activá la sincronización o hacé respaldos.`);
 };
 
-const APP_VERSION = '1.7.2';
 
 // Sincronización
 const hhmm = (iso) => iso ? new Intl.DateTimeFormat('es-UY', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : 'nunca';
