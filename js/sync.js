@@ -245,6 +245,43 @@ async function pull() {
   return changed;
 }
 
+// ---------- Diagnóstico ----------
+/** Prueba cada paso por separado y devuelve un texto con los resultados. */
+export async function diagnose() {
+  const out = [];
+  const line = (k, v) => out.push(`${k}: ${v}`);
+  line('Versión sync', 'firebase-rest');
+  line('Proyecto', SYNC.projectId || '(vacío)');
+  let s = session();
+  if (!s) { line('Sesión', 'no iniciada'); return out.join('\n'); }
+  line('Cuenta', `${s.email} · uid ${s.user}`);
+  try { s = await token(true); line('Token', 'renovado OK'); } catch (e) { line('Token', `ERROR ${e.message}`); return out.join('\n'); }
+  try {
+    const b64 = s.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)));
+    line('Token aud', p.aud);
+    line('Token uid', `${p.user_id || p.sub}${(p.user_id || p.sub) === s.user ? ' (coincide)' : ' (NO COINCIDE)'}`);
+    line('Proveedor', p.firebase?.sign_in_provider);
+  } catch (e) { line('Token', `no se pudo leer (${e.message})`); }
+  const probe = async (name, url, method, body) => {
+    try {
+      const r = await fetch(url, { method, headers: { Authorization: `Bearer ${s.access}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      const e = (Array.isArray(j) ? j[0]?.error : j.error);
+      line(name, `${r.status}${e ? ` ${e.status || ''} ${e.message || ''}` : ' OK'}`.slice(0, 200));
+    } catch (e) { line(name, `sin conexión (${e.message})`); }
+  };
+  const docs = `${H().store}/v1/${dbPath()}`;
+  const me = `${docs}/users/${s.user}`;
+  await probe('Leer 1 doc', `${me}/records/diag__x`, 'GET');
+  await probe('Consulta', `${me}:runQuery`, 'POST', { structuredQuery: { from: [{ collectionId: 'records' }], limit: 1 } });
+  await probe('Consulta ordenada', `${me}:runQuery`, 'POST', { structuredQuery: { from: [{ collectionId: 'records' }], orderBy: [{ field: { fieldPath: 'serverAt' }, direction: 'ASCENDING' }], limit: 1 } });
+  await probe('Escribir 1 doc', `${me}/records/diag__x`, 'PATCH', { fields: { store: { stringValue: 'diag' }, id: { stringValue: 'x' }, deleted: { booleanValue: true }, updatedAt: { timestampValue: new Date().toISOString() } } });
+  line('Pendientes', pending());
+  line('Último error', lastError || '—');
+  return out.join('\n');
+}
+
 // ---------- Orquestación ----------
 let running = null, again = false, timer, notify;
 

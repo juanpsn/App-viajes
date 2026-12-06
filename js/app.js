@@ -20,7 +20,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.7.3';
+const APP_VERSION = '1.7.4';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
@@ -94,9 +94,15 @@ async function syncMenu() {
     const title = `${s.email} · última: ${hhmm(sync.lastSync())}${n ? ` · ${n} sin subir` : ''}`;
     const op = await actionSheet(title, [
       { id: 'now', label: '🔄  Sincronizar ahora' },
+      { id: 'diag', label: '🩺  Diagnóstico de conexión' },
       { id: 'out', label: '🚪  Cerrar sesión en este dispositivo' },
     ]);
     if (op === 'now') return runSync();
+    if (op === 'diag') {
+      toast('Probando…');
+      const text = await sync.diagnose();
+      return form({ title: 'Diagnóstico', submitLabel: 'Cerrar', fields: [{ name: 'r', label: 'Resultado (mandale captura a Claude)', type: 'textarea', rows: 14, readonly: true, value: text, full: true }] });
+    }
     if (op === 'out') {
       const msg = n
         ? `Hay ${n} cambios sin subir que se van a quedar sólo en este dispositivo. ¿Cerrar sesión igual?`

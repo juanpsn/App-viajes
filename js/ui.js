@@ -32,7 +32,7 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
         return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`;
       }).join('')}</select>`;
     } else if (f.type === 'textarea') {
-      ctrl = `<textarea id="${id}" name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
+      ctrl = `<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" ${f.readonly ? "readonly" : ""} placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
     } else {
       ctrl = `<input id="${id}" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" ${req}
         ${f.step ? `step="${f.step}"` : ''} ${f.type === 'number' ? 'inputmode="decimal"' : ''} placeholder="${esc(f.placeholder || '')}">`;
