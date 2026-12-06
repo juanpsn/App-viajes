@@ -71,7 +71,7 @@ $('#menuBtn').onclick = async () => {
     : `Versión ${APP_VERSION}. Tus datos están sólo en este dispositivo: activá la sincronización o hacé respaldos.`);
 };
 
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 
 // Sincronización
 const hhmm = (iso) => iso ? new Intl.DateTimeFormat('es-UY', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : 'nunca';

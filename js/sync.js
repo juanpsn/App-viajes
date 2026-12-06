@@ -143,7 +143,10 @@ async function fs(path, body, retry = true) {
     return await call(`${H().store}/v1/${path}`, body, { Authorization: `Bearer ${s.access}` });
   } catch (e) {
     if (e.status === 401 && retry) { await token(true); return fs(path, body, false); }
-    if (e.status === 403) throw new Error('Firestore rechazó el acceso: revisá las reglas de seguridad.');
+    if (e.status === 403) {
+      if (/has not been used|is disabled|SERVICE_DISABLED/i.test(e.message)) throw new Error('Firestore no está activado en el proyecto (o se está activando: probá en unos minutos).');
+      throw new Error(`Firestore rechazó el acceso: revisá las reglas de seguridad. (${e.message.slice(0, 120)})`);
+    }
     if (e.status === 404 && /database/i.test(e.message)) throw new Error('Falta crear la base de datos Firestore en el proyecto.');
     throw e;
   }
