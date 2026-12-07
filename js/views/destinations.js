@@ -1,11 +1,11 @@
 import { repo } from '../repo.js';
-import { form, emptyState, fab, confirmBox, actionSheet } from '../ui.js';
+import { form, emptyState, fab, confirmBox, actionSheet, toast } from '../ui.js';
 import { esc, fmtDay, fmtMoney, daysBetween, countryList, flag } from '../utils.js';
 import { payLine } from '../money.js';
 import { editTransfer, isTransfer, transferRow } from './transfers.js';
 import { editActivity, activityCard, inDestination, isProgram, activityIcon, ACTIVITY_TYPES } from './activities.js';
 import { renderRouteMap } from './map.js';
-import { renderRoute } from './route.js';
+import { renderRoute, rechainAfterEdit, undoChanges } from './route.js';
 import { computeBudget } from '../budget.js';
 import { editDestEstimate, editLodgingLine } from './budget.js';
 import { inTripCurrency } from './expenses.js';
@@ -240,7 +240,14 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
 
   el.querySelector('[data-edit]').onclick = async () => {
     const r = await editDestination(trip, countries, d);
-    if (r === 'deleted') location.hash = `#/viaje/${trip.id}/destinos`; else refresh();
+    if (r === 'deleted') { location.hash = `#/viaje/${trip.id}/destinos`; return; }
+    if (r?.id) {
+      const { notes, undo } = await rechainAfterEdit(trip, d, r);
+      await refresh();
+      if (notes.length) toast(notes.join('. '), undo.length ? { label: 'Deshacer', onClick: async () => { await undoChanges(undo); refresh(); } } : undefined);
+      return;
+    }
+    refresh();
   };
   el.querySelector('[data-est]').onclick = async () => { await editDestEstimate(trip, d, c); refresh(); };
   el.querySelectorAll('[data-lodging]').forEach((b) => { b.onclick = async () => { await editLodgingLine(trip, d, c, +b.dataset.lodging); refresh(); }; });

@@ -70,6 +70,123 @@ export function planInsert(route, after, stop, n, trip) {
   return res.error ? res : { ...res, route: r, created: nd };
 }
 
+
+/* ---------- Guardar cambios del recorrido (compartido) ---------- */
+export async function savePlan(trip, dests, bookings, plan, extra = []) {
+  const undo = [];
+  const route = chainOrder(dests);
+  const gapOf = (t) => (t.gap === 'start' || route.some((d) => d.id === t.gap) ? t.gap
+    : (t.startDate && route.filter((d) => d.startDate && d.startDate < t.startDate).at(-1)?.id) || 'start');
+  for (const [store, rec, old] of extra) { undo.push([store, old]); await repo.save(store, rec); }
+  for (const d of plan.route || []) {
+    const old = dests.find((x) => x.id === d.id);
+    if (!old) continue;
+    if (old.startDate === d.startDate && (old.endDate || old.startDate) === d.endDate) continue;
+    undo.push(['destinations', old]);
+    await repo.save('destinations', { ...old, startDate: d.startDate, endDate: d.endDate, ...(plan.estPatch?.id === old.id ? { est: plan.estPatch.est } : {}) });
+    // Los traslados que salen de esta parada y no están reservados se corren con ella
+    const shift = old.endDate || old.startDate ? diffDays(old.endDate || old.startDate, d.endDate) : 0;
+    if (shift) for (const t of bookings.filter((x) => isTransfer(x) && gapOf(x) === d.id && !BOOKED.includes(x.status) && x.startDate)) {
+      undo.push(['bookings', t]);
+      await repo.save('bookings', { ...t, startDate: addDays(t.startDate, shift), endDate: t.endDate ? addDays(t.endDate, shift) : t.endDate });
+    }
+  }
+  const created = plan.created ? await repo.save('destinations', { ...plan.created, tripId: trip.id }) : null;
+  if (plan.tripEnd && plan.tripEnd !== trip.endDate) {
+    undo.push(['trips', trip]);
+    await repo.saveTrip({ ...trip, endDate: plan.tripEnd });
+  }
+  if (created) undo.push(['created', created]);
+  return undo;
+}
+
+// Orden del recorrido: por llegada; las paradas sin llegada se ubican por su salida, y las que no
+// tienen ninguna fecha van al final.
+export function chainOrder(dests) {
+  const key = (d) => d.startDate || d.endDate || '9999';
+  return [...dests].sort((a, b) => key(a).localeCompare(key(b))
+    || (a.startDate ? 0 : 1) - (b.startDate ? 0 : 1) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+}
+
+// Completa las fechas que faltan para que las paradas queden encadenadas (como en Stippl):
+// llegada = salida de la anterior; salida = llegada de la siguiente (o la vuelta si es la última).
+// Si entre dos paradas el límite no se puede deducir, usa las noches de sus alojamientos
+// (reservados o estimados) o reparte las noches por la mitad. Nunca cambia fechas ya cargadas.
+export function fillChain(dests, trip, bookings) {
+  const list = chainOrder(dests).map((d) => ({ id: d.id, name: d.name, startDate: d.startDate || '', endDate: d.endDate || '', d }));
+  if (!list.length) return [];
+  const staysEnd = (x) => bookings.filter((b) => b.type === 'alojamiento' && b.destinationId === x.id && b.status !== 'opcion' && b.endDate)
+    .map((b) => b.endDate).sort().at(-1);
+  const estN = (x) => (x.d.est?.lodging || []).reduce((a, l) => a + (Number(l.nights) || 0), 0);
+  for (let pass = 0; pass < list.length + 2; pass++) {
+    let changed = false;
+    list.forEach((a, i) => {
+      const prev = list[i - 1], next = list[i + 1];
+      if (!a.startDate) {
+        const v = prev ? prev.endDate : trip.startDate;
+        if (v) { a.startDate = v; changed = true; }
+      }
+      if (!a.endDate) {
+        const v = next ? next.startDate : trip.endDate;
+        if (v && (!a.startDate || v >= a.startDate)) { a.endDate = v; changed = true; }
+      }
+    });
+    if (changed) continue;
+    // Límite desconocido entre una parada con llegada y la siguiente con salida
+    const i = list.findIndex((a, k) => a.startDate && !a.endDate && list[k + 1] && !list[k + 1].startDate && list[k + 1].endDate);
+    if (i < 0) break;
+    const a = list[i], b = list[i + 1];
+    const span = diffDays(a.startDate, b.endDate);
+    const se = staysEnd(a);
+    let n = se && se > a.startDate && se <= b.endDate ? diffDays(a.startDate, se) : estN(a) || Math.ceil(span / 2);
+    n = Math.max(0, Math.min(span, n));
+    a.endDate = addDays(a.startDate, n); b.startDate = a.endDate;
+  }
+  return list.filter((x) => x.startDate && x.endDate && (x.startDate !== (x.d.startDate || '') || x.endDate !== (x.d.endDate || '')))
+    .map((x) => ({ id: x.id, name: x.name, startDate: x.startDate, endDate: x.endDate < x.startDate ? x.startDate : x.endDate }));
+}
+
+// Después de editar las fechas de un destino desde su ficha: la salida corre las paradas siguientes
+// y la llegada ajusta la salida de la anterior (respetando candados). Devuelve { notes, undo }.
+export async function rechainAfterEdit(trip, before, after) {
+  const [dests, bookings] = await Promise.all([repo.list('destinations', trip.id), repo.list('bookings', trip.id)]);
+  const notes = [], undo = [];
+  if (!before.startDate || !after.startDate) return { notes, undo };
+  // 1) Salida cambiada → correr las siguientes
+  const oldEnd = before.endDate || before.startDate, newEnd = after.endDate || after.startDate;
+  const route = chainOrder(dests).filter((d) => d.startDate).map((d) => (d.id === after.id ? { ...d, endDate: oldEnd } : { ...d, endDate: d.endDate || d.startDate }));
+  const i = route.findIndex((d) => d.id === after.id);
+  const delta = diffDays(oldEnd, newEnd);
+  if (i >= 0 && delta) {
+    const r = route.map((d) => ({ ...d }));
+    const res = cascade(r, i + 1, delta, { ...r[i], endDate: newEnd }, trip);
+    if (!res.error) { notes.push(...res.notes); undo.push(...await savePlan(trip, dests, bookings, { route: r.filter((_, k) => k !== i), notes: [], tripEnd: res.tripEnd })); }
+    else {
+      // No entra corriendo todo: la parada siguiente se achica (empieza más tarde) si puede
+      const next = route[i + 1] && dests.find((d) => d.id === route[i + 1].id);
+      if (delta > 0 && next && !next.locked && newEnd <= (next.endDate || next.startDate)) {
+        undo.push(...await savePlan(trip, dests, bookings, { route: [{ ...next, startDate: newEnd, endDate: next.endDate || next.startDate }], notes: [] }));
+        notes.push(`${next.name} empieza el ${fmtDay(newEnd)} y queda con ${nightsTxt(nights(newEnd, next.endDate || next.startDate))} (${res.error.replace(/^No entra antes de /, 'no entraba antes de ')})`);
+      } else {
+        await repo.save('destinations', { ...after, startDate: before.startDate, endDate: before.endDate });
+        notes.push(`${res.error}: dejé ${after.name} como estaba`);
+        return { notes, undo: [] };
+      }
+    }
+  }
+  // 2) Llegada cambiada → la anterior termina ese día
+  if (before.startDate !== after.startDate && i > 0) {
+    const prev = dests.find((d) => d.id === route[i - 1].id);
+    if (prev.locked) notes.push(`${prev.name} está bloqueado: no ajusté su salida`);
+    else if (after.startDate < prev.startDate) notes.push(`${after.name} llega antes que ${prev.name}`);
+    else if ((prev.endDate || prev.startDate) !== after.startDate) {
+      undo.push(...await savePlan(trip, await repo.list('destinations', trip.id), bookings, { route: [{ ...prev, endDate: after.startDate }], notes: [] }));
+      notes.push(`${prev.name} pasa a ${nightsTxt(nights(prev.startDate, after.startDate))}`);
+    }
+  }
+  return { notes, undo };
+}
+
 /* ---------- Vista ---------- */
 
 const ICON = {
@@ -90,7 +207,21 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
     return;
   }
   const byDate = (a, b) => a.startDate.localeCompare(b.startDate) || (a.createdAt || '').localeCompare(b.createdAt || '');
-  const route = dests.filter((d) => d.startDate).map((d) => ({ ...d, endDate: d.endDate || d.startDate })).sort(byDate);
+  // Fechas que faltan: se completan encadenando las paradas (y se puede deshacer)
+  const fills = fillChain(dests, trip, bookings);
+  if (fills.length) {
+    const undo = [];
+    for (const f of fills) {
+      const old = dests.find((x) => x.id === f.id);
+      undo.push(['destinations', old]);
+      await repo.save('destinations', { ...old, startDate: f.startDate, endDate: f.endDate });
+    }
+    await refresh();
+    toast(`Encadené las fechas: ${fills.map((f) => `${f.name} ${shortDay(f.startDate)} → ${shortDay(f.endDate)}`).join(' · ')}. Ajustá con − / +`,
+      { label: 'Deshacer', onClick: async () => { await undoChanges(undo); refresh(); } });
+    return;
+  }
+  const route = chainOrder(dests).filter((d) => d.startDate).map((d) => ({ ...d, endDate: d.endDate || d.startDate }));
   const undated = dests.filter((d) => !d.startDate);
   const countryOf = (d) => countries.find((c) => c.id === d.countryId);
   const staysOf = (d) => bookings.filter((b) => isStay(b) && b.destinationId === d.id);
@@ -253,37 +384,12 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
   /* ---- Guardar un plan, con opción de deshacer ---- */
   async function apply(plan, extra = []) {
     if (plan.error) { toast(plan.error); return; }
-    const undo = [];
-    for (const [store, rec, old] of extra) { undo.push([store, old]); await repo.save(store, rec); }
-    for (const d of plan.route) {
-      const old = dests.find((x) => x.id === d.id);
-      if (old.startDate === d.startDate && (old.endDate || old.startDate) === d.endDate) continue;
-      undo.push(['destinations', old]);
-      await repo.save('destinations', { ...old, startDate: d.startDate, endDate: d.endDate, ...(plan.estPatch?.id === old.id ? { est: plan.estPatch.est } : {}) });
-      // Los traslados que salen de esta parada y no están reservados se corren con ella
-      const shift = diffDays(old.endDate || old.startDate, d.endDate);
-      if (shift) for (const t of inGap(d.id).filter((x) => !BOOKED.includes(x.status) && x.startDate)) {
-        undo.push(['bookings', t]);
-        await repo.save('bookings', { ...t, startDate: addDays(t.startDate, shift), endDate: t.endDate ? addDays(t.endDate, shift) : t.endDate });
-      }
-    }
-    const created = plan.created ? await repo.save('destinations', { ...plan.created, tripId: trip.id }) : null;
-    if (plan.tripEnd && plan.tripEnd !== trip.endDate) {
-      undo.push(['trips', trip]);
-      await repo.saveTrip({ ...trip, endDate: plan.tripEnd });
-    }
-    if (created) undo.push(['created', created]);
+    const undo = await savePlan(trip, dests, bookings, plan, extra);
     const msg = plan.notes.length ? plan.notes.join('. ') : 'Recorrido actualizado';
     await refresh();
-    toast(msg, undo.length ? { label: 'Deshacer', onClick: async () => {
-      for (const [store, rec] of undo.reverse()) {
-        if (store === 'created') await repo.remove('destinations', rec.id);
-        else if (store === 'trips') await repo.saveTrip(rec);
-        else await repo.save(store, rec);
-      }
-      refresh();
-    } } : undefined);
+    toast(msg, undo.length ? { label: 'Deshacer', onClick: async () => { await undoChanges(undo); refresh(); } } : undefined);
   }
+
 
   el.querySelectorAll('[data-snights]').forEach((b) => {
     b.onclick = () => {
