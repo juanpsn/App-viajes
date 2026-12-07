@@ -23,12 +23,20 @@ const BOOKED = ['confirmada', 'pagada'];
 function cascade(r, from, delta, anchor, trip) {
   const notes = [];
   let k = anchor, j = from;
-  while (j < r.length && !r[j].locked) {
+  while (j < r.length && !r[j].locked && !r[j].pinStart) {
+    if (r[j].pinEnd) {
+      // Su salida está fijada por un pasaje bloqueado: sólo se corre la llegada (se achica o se estira)
+      const st = addDays(r[j].startDate, delta);
+      if (st > r[j].endDate) return { error: `No entra: ${r[j].name} tiene que terminar el ${fmtDay(r[j].endDate)} por ${r[j].pinEnd} 🔒` };
+      r[j].startDate = st;
+      notes.push(`${r[j].name} queda con ${nightsTxt(nights(st, r[j].endDate))} para no mover ${r[j].pinEnd} 🔒`);
+      return { notes, tripEnd: trip.endDate };
+    }
     r[j].startDate = addDays(r[j].startDate, delta);
     r[j].endDate = addDays(r[j].endDate, delta);
     k = r[j]; j++;
   }
-  const barrier = j < r.length ? { date: r[j].startDate, name: r[j].name }
+  const barrier = j < r.length ? { date: r[j].startDate, name: r[j].locked ? r[j].name : r[j].pinStart }
     : trip.endLocked && trip.endDate ? { date: trip.endDate, name: 'la vuelta' } : null;
   let tripEnd = trip.endDate;
   if (!barrier) {
@@ -55,6 +63,7 @@ export function planNights(route, i, delta, trip) {
   const r = route.map((d) => ({ ...d }));
   const d = r[i];
   if (d.locked) return { error: `${d.name} tiene las fechas bloqueadas. Tocá 🔒 para desbloquear.` };
+  if (d.pinEnd) return { error: `${d.name} termina el ${fmtDay(d.endDate)} por ${d.pinEnd} 🔒. Desbloqueá el pasaje para cambiarlo.` };
   if (nights(d.startDate, d.endDate) + delta < 0) return { error: 'No puede tener menos de 0 noches' };
   d.endDate = addDays(d.endDate, delta);
   const res = cascade(r, i + 1, delta, d, trip);
@@ -71,6 +80,24 @@ export function planInsert(route, after, stop, n, trip) {
 }
 
 
+/* ---------- Pasajes bloqueados ---------- */
+// Un pasaje bloqueado fija la salida de la parada de la que sale y la llegada de la siguiente.
+// Por defecto se bloquean los pasajes pagados.
+export const isLegLocked = (t) => t.locked ?? (t.status === 'pagada');
+const legName = (t) => `el pasaje ${t.from ? `${String(t.from).replace(/\s*\(.*?\)/, '')} → ` : ''}${String(t.to || '').replace(/\s*\(.*?\)/, '')}`;
+export function pinRoute(route, bookings) {
+  const gapOf = (t) => (t.gap === 'start' || route.some((d) => d.id === t.gap) ? t.gap
+    : (t.startDate && route.filter((d) => d.startDate && d.startDate < t.startDate).at(-1)?.id) || 'start');
+  const legs = bookings.filter((b) => isTransfer(b) && b.status !== 'opcion' && isLegLocked(b));
+  route.forEach((d, i) => {
+    const mine = legs.filter((t) => gapOf(t) === d.id);
+    if (!mine.length) return;
+    d.pinEnd = legName(mine[0]);
+    if (route[i + 1]) route[i + 1].pinStart = legName(mine.at(-1));
+  });
+  return route;
+}
+
 /* ---------- Guardar cambios del recorrido (compartido) ---------- */
 export async function savePlan(trip, dests, bookings, plan, extra = []) {
   const undo = [];
@@ -86,7 +113,7 @@ export async function savePlan(trip, dests, bookings, plan, extra = []) {
     await repo.save('destinations', { ...old, startDate: d.startDate, endDate: d.endDate, ...(plan.estPatch?.id === old.id ? { est: plan.estPatch.est } : {}) });
     // Los traslados que salen de esta parada y no están reservados se corren con ella
     const shift = old.endDate || old.startDate ? diffDays(old.endDate || old.startDate, d.endDate) : 0;
-    if (shift) for (const t of bookings.filter((x) => isTransfer(x) && gapOf(x) === d.id && !BOOKED.includes(x.status) && x.startDate)) {
+    if (shift) for (const t of bookings.filter((x) => isTransfer(x) && gapOf(x) === d.id && !BOOKED.includes(x.status) && !isLegLocked(x) && x.startDate)) {
       undo.push(['bookings', t]);
       await repo.save('bookings', { ...t, startDate: addDays(t.startDate, shift), endDate: t.endDate ? addDays(t.endDate, shift) : t.endDate });
     }
@@ -148,13 +175,15 @@ export function fillChain(dests, trip, bookings) {
 
 // Después de editar las fechas de un destino desde su ficha: la salida corre las paradas siguientes
 // y la llegada ajusta la salida de la anterior (respetando candados). Devuelve { notes, undo }.
+const i0 = (route, d) => route.findIndex((x) => x.id === d.id);
 export async function rechainAfterEdit(trip, before, after) {
   const [dests, bookings] = await Promise.all([repo.list('destinations', trip.id), repo.list('bookings', trip.id)]);
   const notes = [], undo = [];
   if (!before.startDate || !after.startDate) return { notes, undo };
   // 1) Salida cambiada → correr las siguientes
   const oldEnd = before.endDate || before.startDate, newEnd = after.endDate || after.startDate;
-  const route = chainOrder(dests).filter((d) => d.startDate).map((d) => (d.id === after.id ? { ...d, endDate: oldEnd } : { ...d, endDate: d.endDate || d.startDate }));
+  const route = pinRoute(chainOrder(dests).filter((d) => d.startDate).map((d) => (d.id === after.id ? { ...d, endDate: oldEnd } : { ...d, endDate: d.endDate || d.startDate })), bookings);
+  if (i0(route, after) >= 0 && route[i0(route, after)].pinEnd && oldEnd !== newEnd) notes.push(`Ojo: ${after.name} sale con ${route[i0(route, after)].pinEnd} 🔒, que es de otra fecha`);
   const i = route.findIndex((d) => d.id === after.id);
   const delta = diffDays(oldEnd, newEnd);
   if (i >= 0 && delta) {
@@ -221,7 +250,7 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
       { label: 'Deshacer', onClick: async () => { await undoChanges(undo); refresh(); } });
     return;
   }
-  const route = chainOrder(dests).filter((d) => d.startDate).map((d) => ({ ...d, endDate: d.endDate || d.startDate }));
+  const route = pinRoute(chainOrder(dests).filter((d) => d.startDate).map((d) => ({ ...d, endDate: d.endDate || d.startDate })), bookings);
   const undated = dests.filter((d) => !d.startDate);
   const countryOf = (d) => countries.find((c) => c.id === d.countryId);
   const staysOf = (d) => bookings.filter((b) => isStay(b) && b.destinationId === d.id);
@@ -309,11 +338,15 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
     const g = fromEnd && toStart ? diffDays(fromEnd, toStart) : 0;
     const legRow = (t) => {
       const off = from && t.startDate && t.startDate !== from.endDate && t.status !== 'opcion';
-      return `<button class="leg-pill ${t.status === 'opcion' ? 'option' : ''} ${off ? 'off' : ''}" data-transfer="${t.id}">
-        <span class="leg-ic">${transferIcon(t)}</span>
-        <span class="leg-txt"><b>${esc(t.from || '')} → ${esc(t.to || '')}</b>
-        <span>${[t.startTime, t.provider && esc(t.provider), duration(t)].filter(Boolean).join(' · ')}${off ? ` · ⚠️ sale ${shortDay(t.startDate)}` : ''}</span></span>
-      </button>`;
+      const lk = t.status !== 'opcion' && isLegLocked(t);
+      return `<div class="leg-pill ${t.status === 'opcion' ? 'option' : ''} ${off ? 'off' : ''} ${lk ? 'locked' : ''}">
+        <button class="leg-main" data-transfer="${t.id}">
+          <span class="leg-ic">${transferIcon(t)}</span>
+          <span class="leg-txt"><b>${esc(t.from || '')} → ${esc(t.to || '')}</b>
+          <span>${[t.startDate && shortDay(t.startDate), t.startTime, t.provider && esc(t.provider), duration(t)].filter(Boolean).join(' · ')}${off ? ' · ⚠️ otra fecha' : ''}</span></span>
+        </button>
+        ${t.status !== 'opcion' ? `<button class="leg-lock ${lk ? 'on' : ''}" data-leglock="${t.id}" aria-label="${lk ? 'Desbloquear pasaje' : 'Bloquear pasaje'}" aria-pressed="${lk}">${lk ? ICON.lock : ICON.unlock}</button>` : ''}
+      </div>`;
     };
     return `<div class="tl-row leg ${legs.length ? 'has' : ''}">
       <div class="tl-rail"></div>
@@ -489,6 +522,15 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
   });
   el.querySelectorAll('[data-transfer]').forEach((b) => {
     b.onclick = async () => { await editTransfer(trip, transfers.find((x) => x.id === b.dataset.transfer)); refresh(); };
+  });
+  el.querySelectorAll('[data-leglock]').forEach((b) => {
+    b.onclick = async () => {
+      const t = transfers.find((x) => x.id === b.dataset.leglock);
+      const now = !isLegLocked(t);
+      await repo.save('bookings', { ...t, locked: now });
+      await refresh();
+      toast(now ? `Pasaje bloqueado: las paradas no van a mover el ${shortDay(t.startDate)}` : 'Pasaje desbloqueado: se corre con las paradas');
+    };
   });
   el.querySelectorAll('[data-country]').forEach((b) => {
     b.onclick = async () => { await editCountry(trip, countries.find((x) => x.id === b.dataset.country)); refresh(); };

@@ -562,3 +562,9 @@ dialog::backdrop { background: rgba(10,20,34,.5); }
 .mini-step button:disabled { opacity: .3; }
 .mini-step b { font: 700 1rem/1 var(--display); min-width: 1.4em; text-align: center; color: var(--text); }
 .mini-step.disabled button { opacity: .25; }
+.leg-pill { padding: 0; align-items: stretch; }
+.leg-main { display: flex; align-items: center; gap: 9px; text-align: left; padding: 7px 4px 7px 8px; min-width: 0; flex: 1; }
+.leg-lock { width: 38px; display: grid; place-items: center; color: var(--muted); border-left: 1px solid var(--line); flex: none; border-radius: 0 12px 12px 0; }
+.leg-lock svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.leg-lock.on { background: var(--accent); color: var(--on-accent); border-left-color: var(--accent); }
+.leg-pill.locked { border-color: var(--accent); }

@@ -6,6 +6,7 @@ import { editStay, lodgingIcon, stayStatusLabel, isStay, uncoveredNights } from 
 import { editTransfer, isTransfer, transferIcon, duration } from './transfers.js';
 import { editActivity, activityIcon, activityStatusLabel, isProgram, programDays } from './activities.js';
 import { nights, nightsTxt } from './destinations.js';
+import { isLegLocked } from './route.js';
 
 export const BOOKING_TYPES = [
   ['vuelo', '✈️ Vuelo'], ['alojamiento', '🏨 Alojamiento'], ['transporte', '🚌 Transporte / ferry'],
@@ -87,6 +88,7 @@ function ticketCard(b) {
   return `<article class="card ticket ${b.status === 'opcion' ? 'option' : ''} ${b.status === 'pendiente' ? 'pending' : ''}" data-id="${b.id}">
     <div class="tk-top"><span class="tk-ic">${transferIcon(b)}</span>
       <span class="tk-prov">${esc(b.provider || (b.type === 'vuelo' ? 'Vuelo' : 'Traslado'))}</span>
+      ${b.status !== 'opcion' && isLegLocked(b) ? '<span class="chip now" title="Fecha fija en el recorrido">🔒</span>' : ''}
       ${b.status !== 'confirmada' ? statusChip(b.status, stayStatusLabel(b.status)) : ''}</div>
     <div class="tk-route">
       <div class="tk-end ${f.code ? '' : 'city'}"><b>${esc(f.code || f.city)}</b>${f.code ? `<span>${esc(f.city)}</span>` : ''}<em>${esc(b.startTime || '')}</em></div>
