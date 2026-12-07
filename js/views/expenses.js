@@ -2,6 +2,7 @@ import { repo } from '../repo.js';
 import { form, emptyState, fab, toast } from '../ui.js';
 import { esc, fmtMoney, fmtDay, today, CURRENCIES, daysBetween } from '../utils.js';
 import { tripCur, toTrip, editRates, ratesLine, planSummary, PLAN_CATS } from '../money.js';
+import { renderBudget } from './budget.js';
 
 export const EXPENSE_CATEGORIES = [
   ['alojamiento', '🏨 Alojamiento'], ['transporte', '🚌 Transporte'], ['comida', '🍽️ Comida'],
@@ -42,6 +43,14 @@ async function editExpense(trip, exp = {}) {
 }
 
 export async function renderExpenses({ el, trip, refresh }) {
+  // Dos vistas: Presupuesto (estimado vs real) y Gastos del día a día
+  let mode = 'presupuesto';
+  try { mode = localStorage.getItem('pv.expView') || mode; } catch { /* */ }
+  const segHtml = `<div class="seg view-seg wide"><button data-ev="presupuesto" class="${mode === 'presupuesto' ? 'on' : ''}">📊 Presupuesto</button><button data-ev="gastos" class="${mode === 'gastos' ? 'on' : ''}">💸 Gastos</button></div>`;
+  const bindSeg = () => el.querySelectorAll('[data-ev]').forEach((b) => {
+    b.onclick = () => { try { localStorage.setItem('pv.expView', b.dataset.ev); } catch { /* */ } refresh(); };
+  });
+  if (mode === 'presupuesto') return renderBudget({ el, trip, refresh, segHtml, bindSeg, inTripCurrency });
   const cur = tripCur(trip);
   const [list, bookings, activities] = await Promise.all(['expenses', 'bookings', 'itinerary'].map((s) => repo.list(s, trip.id)));
   list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -53,7 +62,7 @@ export async function renderExpenses({ el, trip, refresh }) {
   const missingRates = [...new Set([...plan.missing, ...list.filter((e) => e.currency !== cur && !(Number(e.rate) > 0 && Number(e.rate) !== 1) && toTrip(1, e.currency, trip) === null).map((e) => e.currency)])];
 
   // 1) Costo total del viaje: reservas planificadas + gastos del día a día
-  let html = `<section class="card summary">
+  let html = segHtml + `<section class="card summary">
     <div class="stats">
       <div><span class="muted small">Costo estimado</span><strong>${fmtMoney(total, cur)}</strong></div>
       <div><span class="muted small">Falta pagar</span><strong class="${due > 0.005 ? 'warn-text' : ''}">${fmtMoney(due, cur)}</strong></div>
@@ -97,6 +106,7 @@ export async function renderExpenses({ el, trip, refresh }) {
     html += `</div>${fab('Agregar gasto')}`;
   }
   el.innerHTML = html;
+  bindSeg();
 
   el.querySelector('[data-rates]').onclick = async () => { const t = await editRates(trip, missingRates); if (t) Object.assign(trip, t); refresh(); };
   el.querySelectorAll('[data-add]').forEach((b) => { b.onclick = async () => { await editExpense(trip); refresh(); }; });

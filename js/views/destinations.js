@@ -6,6 +6,10 @@ import { editTransfer, isTransfer, transferRow } from './transfers.js';
 import { editActivity, activityCard, inDestination, isProgram, activityIcon, ACTIVITY_TYPES } from './activities.js';
 import { renderRouteMap } from './map.js';
 import { renderRoute } from './route.js';
+import { computeBudget } from '../budget.js';
+import { editDestEstimate } from './budget.js';
+import { inTripCurrency } from './expenses.js';
+import { tripCur } from '../money.js';
 import { parseCoords, fmtCoords } from '../worldmap.js';
 import { editStay, lodgingIcon, stayStatusLabel, isStay, uncoveredNights } from './stays.js';
 
@@ -150,7 +154,7 @@ export async function renderDestinations({ el, trip, refresh, sub }) {
 
 // Ficha de un destino: datos, alojamientos y notas.
 async function renderDestinationDetail({ el, trip, refresh, destId }) {
-  const [d, countries, bookings, allActs] = await Promise.all([repo.get('destinations', destId), repo.list('countries', trip.id), repo.list('bookings', trip.id), repo.list('itinerary', trip.id)]);
+  const [d, countries, bookings, allActs, allDests, expenses] = await Promise.all([repo.get('destinations', destId), repo.list('countries', trip.id), repo.list('bookings', trip.id), repo.list('itinerary', trip.id), repo.list('destinations', trip.id), repo.list('expenses', trip.id)]);
   if (!d) { location.hash = `#/viaje/${trip.id}/destinos`; return; }
   const c = countries.find((x) => x.id === d.countryId);
   document.getElementById('title').textContent = d.name;
@@ -170,6 +174,15 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
   const typeChips = Object.keys(typeCount).length > 1 ? `<div class="type-chips">${ACTIVITY_TYPES.filter(([k]) => typeCount[k]).map(([k, l]) => `<span class="chip muted">${l.split(' ')[0]} ${typeCount[k]}</span>`).join('')}</div>` : '';
   const arrivals = bookings.filter((b) => isTransfer(b) && d.startDate && b.startDate === d.startDate);
   const departures = bookings.filter((b) => isTransfer(b) && d.endDate && b.startDate === d.endDate && d.endDate !== d.startDate);
+  // Presupuesto del destino
+  const bud = computeBudget({ trip, dests: allDests, bookings, activities: allActs, expenses, inTripCurrency }).items.find((x) => x.key === `dest:${d.id}`);
+  const cur = tripCur(trip);
+  const budHtml = !bud ? '' : bud.estSet || bud.realTotal ? `<button class="card dest-bud" data-est>
+      <div><span>Previsto</span><b>${fmtMoney(bud.prevTotal, cur)}</b></div>
+      <div><span>Real</span><b>${fmtMoney(bud.realTotal, cur)}</b></div>
+      ${n ? `<div><span>Por día</span><b>${fmtMoney(bud.prevTotal / n, cur)}</b></div>` : ''}
+      <em>${bud.estSet ? 'Editar estimado ›' : '＋ Estimar comida, transporte…'}</em>
+    </button>` : `<button class="card dest-bud empty" data-est><em>💰 ＋ Estimar costos de ${esc(d.name)}</em><span class="small muted">Alojamiento por noche, comida y transporte por día, actividades…</span></button>`;
   const stayCard = (s) => {
     const sn = nights(s.startDate, s.endDate);
     return `<button class="card stay ${s.status === 'opcion' ? 'option' : ''}" data-stay="${s.id}">
@@ -197,6 +210,7 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
       ${d.notes ? `<p class="small notes">${esc(d.notes)}</p>` : ''}
     </section>
 
+    ${budHtml}
     <div class="section-head"><h3>🛏️ Alojamiento</h3><button class="btn small-btn" data-add-stay>＋ Agregar</button></div>
     ${missing.length ? `<div class="alert">⚠️ ${missing.length === n ? `Todavía no tenés alojamiento para ${n === 1 ? 'esta noche' : `estas ${n} noches`}` : `Sin alojamiento: ${missing.map(fmtDay).join(', ')}`}</div>` : ''}
     ${!d.startDate || !d.endDate ? '<p class="small muted pad">Poné fechas de llegada y salida al destino para controlar las noches.</p>' : ''}
@@ -213,6 +227,7 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
     const r = await editDestination(trip, countries, d);
     if (r === 'deleted') location.hash = `#/viaje/${trip.id}/destinos`; else refresh();
   };
+  el.querySelector('[data-est]').onclick = async () => { await editDestEstimate(trip, d, c); refresh(); };
   el.querySelector('[data-add-stay]').onclick = async () => {
     // Si ya hay alojamiento, el nuevo arranca en la primera noche sin cubrir.
     const start = missing[0] || d.startDate;

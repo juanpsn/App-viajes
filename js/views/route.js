@@ -8,6 +8,8 @@ import { esc, fmtDay, flag, parseDay, toDay } from '../utils.js';
 import { editTransfer, isTransfer, transferIcon, duration } from './transfers.js';
 import { isStay, isBookedStay, stayNights, uncoveredNights, lodgingIcon } from './stays.js';
 import { nights, nightsTxt, editCountry, editDestination } from './destinations.js';
+import { editLegEstimate } from './budget.js';
+import { fmtMoney } from '../utils.js';
 
 export const addDays = (d, n) => { const x = parseDay(d); x.setDate(x.getDate() + n); return toDay(x); };
 const diffDays = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 86400000);
@@ -168,11 +170,13 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
       <div class="tl-rail"></div>
       <div class="leg-body">
         ${legs.map(legRow).join('')}
+        ${!legs.length && trip.legEst?.[key]?.amount > 0 ? `<button class="gap-note est" data-legest="${key}">≈ ${fmtMoney(trip.legEst[key].amount, trip.legEst[key].currency)} estimado${trip.legEst[key].note ? ` · ${esc(trip.legEst[key].note)}` : ''}</button>` : ''}
         ${g > 0 ? `<span class="gap-note">${ICON.moon}${nightsTxt(g).replace('noche', 'noche libre').replace('noches', 'noches libres')}</span>` : ''}
         ${g < 0 ? `<span class="gap-note warn">⚠️ Se superponen ${nightsTxt(-g)}</span>` : ''}
         <div class="leg-actions">
           <button data-gap="${key}">＋ ${legs.length ? 'Otro tramo' : 'Traslado'}</button>
           ${to || from ? `<button data-insert="${key}">＋ Parada</button>` : ''}
+          ${!legs.length && !(trip.legEst?.[key]?.amount > 0) ? `<button data-legest="${key}">≈ Estimar</button>` : ''}
         </div>
       </div>
     </div>`;
@@ -318,6 +322,15 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
         date: prevLeg?.endDate || (from ? from.endDate : trip.startDate || to?.startDate) || trip.startDate,
         mode: from && to ? 'bus' : 'vuelo',
       });
+      refresh();
+    };
+  });
+  el.querySelectorAll('[data-legest]').forEach((b) => {
+    b.onclick = async () => {
+      const key = b.dataset.legest;
+      const i = key === 'start' ? -1 : route.findIndex((d) => d.id === key);
+      const from = route[i], to = route[i + 1];
+      await editLegEstimate(trip, key, !from ? `Ida a ${to?.name}` : !to ? `Vuelta desde ${from.name}` : `${from.name} → ${to.name}`);
       refresh();
     };
   });
