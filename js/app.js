@@ -20,7 +20,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
@@ -168,6 +168,13 @@ function importBackup() {
   inp.onchange = async () => {
     try {
       const data = JSON.parse(await inp.files[0].text());
+      if (data?.app === 'portal-viajes' && data.kind === 'baseline') {
+        const { applyBaselineFile } = await import('./budget.js');
+        const { trip, lost, adjusted } = await applyBaselineFile(data, repo, state.trip);
+        toast(`Línea base cargada en «${trip.name}»${adjusted.length ? ` (${adjusted.join('; ')})` : ''}${lost.length ? `. Sin ubicar (van a Generales): ${lost.join(', ')}` : ''}`, { label: 'Ver', onClick: () => { try { localStorage.setItem('pv.expView', 'presupuesto'); } catch { /* */ } location.hash = `#/viaje/${trip.id}/gastos`; } });
+        route();
+        return;
+      }
       const n = await repo.importAll(data);
       toast(`Restaurados ${n} registros`);
       route();

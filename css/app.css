@@ -530,3 +530,15 @@ dialog::backdrop { background: rgba(10,20,34,.5); }
 .dest-bud.empty { display: grid; gap: 2px; }
 .dest-bud.empty em { margin: 0; font-size: .95rem; }
 .gap-note.est { border-style: solid; color: var(--brand); }
+.bud-group { display: grid; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); }
+.bud-group .bud-item { box-shadow: none; background: transparent; }
+.bi-chev { color: var(--muted); font-size: 1rem; transition: transform .2s; flex: none; margin-left: -2px; }
+.bud-item.open .bi-chev { transform: rotate(180deg); }
+.bud-detail { padding: 0 12px 10px; border-top: 1px solid var(--line); }
+.bud-detail .bt-row { padding: 7px 0; }
+.bd-actions { display: flex; justify-content: flex-end; padding-top: 8px; }
+.bd-lodging { display: grid; gap: 4px; padding: 10px 0 2px; border-top: 1px solid var(--line); margin-top: 4px; }
+.bd-title { font-size: .8rem; font-weight: 600; color: var(--muted); }
+.bd-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: baseline; text-align: left; padding: 6px 0; font-size: .88rem; }
+.bd-line span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-lodging .link { justify-self: start; padding: 4px 0; }

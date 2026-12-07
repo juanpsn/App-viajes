@@ -3,7 +3,7 @@ import { repo } from '../repo.js';
 import { form, toast, confirmBox } from '../ui.js';
 import { esc, fmtMoney, fmtDate, toDay, CURRENCIES } from '../utils.js';
 import { tripCur, editRates } from '../money.js';
-import { BUDGET_CATS, DEST_EST, GENERAL_EST, computeBudget, snapshot, countryCurrency } from '../budget.js';
+import { BUDGET_CATS, DEST_EST, GENERAL_EST, computeBudget, snapshot, countryCurrency, lodgingLines, lodgingNights } from '../budget.js';
 
 const per = { noche: 'por noche', día: 'por día', total: 'en total' };
 
@@ -15,11 +15,34 @@ export async function editDestEstimate(trip, d, country) {
     title: `Estimado · ${d.name}${n ? ` (${n} ${n === 1 ? 'noche' : 'noches'})` : ''}`,
     fields: [
       { name: 'currency', label: 'Moneda', type: 'select', options: CURRENCIES, value: e.currency || countryCurrency(country) || tripCur(trip), full: true },
-      ...DEST_EST.map(([k, label, unit]) => ({ name: k, label: `${label} · ${per[unit]}`, type: 'number', step: 'any', value: e[k], placeholder: '0' })),
+      ...DEST_EST.map(([k, label, unit]) => ({ name: k, type: 'number', step: 'any', value: e[k], placeholder: '0',
+        label: k === 'alojamiento' && lodgingLines(d).length ? `Alojamiento · por noche (las ${Math.max(0, n - lodgingNights(d))} noches sin alojamiento estimado)` : `${label} · ${per[unit]}` })),
     ],
   });
   if (!res) return null;
-  return repo.save('destinations', { ...d, est: res });
+  return repo.save('destinations', { ...d, est: { ...e, ...res } });
+}
+
+// Un alojamiento estimado dentro del destino (puede haber varios: uno por tramo de noches)
+export async function editLodgingLine(trip, d, country, idx = -1) {
+  const e = d.est || {};
+  const lines = [...(e.lodging || [])];
+  const l = lines[idx] || {};
+  const n = d.startDate && d.endDate ? Math.max(0, Math.round((new Date(d.endDate) - new Date(d.startDate)) / 864e5)) : 0;
+  const free = Math.max(0, n - lodgingNights(d) + (Number(l.nights) || 0));
+  const res = await form({
+    title: idx >= 0 ? 'Editar alojamiento estimado' : `Alojamiento estimado en ${d.name}`,
+    onDelete: idx >= 0 ? true : undefined,
+    fields: [
+      { name: 'name', label: 'Nombre', value: l.name, full: true, placeholder: 'Ej: Cactus Stay, hostel en el centro…' },
+      { name: 'nights', label: 'Noches', type: 'number', step: '1', value: l.nights ?? (free || ''), required: true },
+      { name: 'price', label: `Precio por noche (${e.currency || countryCurrency(country) || tripCur(trip)})`, type: 'number', step: 'any', value: l.price },
+    ],
+  });
+  if (!res) return null;
+  if (res.__delete) lines.splice(idx, 1);
+  else if (idx >= 0) lines[idx] = res; else lines.push(res);
+  return repo.save('destinations', { ...d, est: { currency: e.currency || countryCurrency(country) || tripCur(trip), ...e, lodging: lines } });
 }
 
 export async function editLegEstimate(trip, key, label) {
@@ -72,7 +95,7 @@ export async function renderBudget({ el, trip, refresh, segHtml, bindSeg, inTrip
   let html = segHtml + `<section class="card bud-sum">
     <div class="bud-top">
       <div><span>Previsto</span><strong>${m(b.total.prev)}</strong>${base ? diff(b.total.prev, base.total, m) : ''}</div>
-      <div><span>Línea base</span><strong class="muted-strong">${base ? m(base.total) : '—'}</strong>${base ? `<em>${fmtDate(toDay(new Date(base.at)))}</em>` : ''}</div>
+      <div><span>Línea base</span><strong class="muted-strong">${base ? m(base.total) : '—'}</strong>${base ? `<em>${base.source ? `${esc(base.source)} · ` : ''}${fmtDate(toDay(new Date(base.at)))}</em>` : ''}</div>
     </div>
     <div class="bud-real"><div class="bar"><i style="width:${realPct}%" class="${b.total.real > b.total.prev + 0.5 ? 'over' : ''}"></i></div>
       <span class="small muted">Real hasta ahora: <b>${m(b.total.real)}</b> (${Math.round(realPct)}% de lo previsto)</span></div>
@@ -97,18 +120,53 @@ export async function renderBudget({ el, trip, refresh, segHtml, bindSeg, inTrip
 
   // Por tramo del recorrido
   const countryOf = (id) => countries.find((c) => c.id === dests.find((d) => d.id === id)?.countryId);
+  const destOfItem = (it) => dests.find((d) => d.id === it.ref);
+  const lodgingHtml = (it) => {
+    const d = destOfItem(it); if (!d) return '';
+    const lines = d.est?.lodging || [];
+    const ecur = d.est?.currency || cur;
+    const rest = Math.max(0, (it.nights || 0) - lodgingNights(d));
+    return `<div class="bd-lodging"><span class="bd-title">🛏️ Alojamientos estimados</span>
+      ${lines.map((l, i) => `<button class="bd-line" data-lodging="${d.id}" data-idx="${i}"><span>${esc(l.name || 'Alojamiento')}</span>
+        <span class="muted">${l.nights} × ${fmtMoney(Number(l.price) || 0, ecur)}</span><b>${fmtMoney((Number(l.nights) || 0) * (Number(l.price) || 0), ecur)}</b></button>`).join('')}
+      ${lines.length && rest ? `<span class="small muted">${rest} ${rest === 1 ? 'noche' : 'noches'} sin alojamiento estimado${Number(d.est?.alojamiento) > 0 ? ` · ${fmtMoney(d.est.alojamiento, ecur)}/noche` : ''}</span>` : ''}
+      ${lines.length && lodgingNights(d) > (it.nights || 0) ? `<span class="small warn-text">Suman ${lodgingNights(d)} noches y el destino tiene ${it.nights}</span>` : ''}
+      <button class="link small" data-lodging="${d.id}" data-idx="-1">＋ ${lines.length ? 'Otro alojamiento' : 'Separar en varios alojamientos'}</button>
+    </div>`;
+  };
   const row = (it) => {
     const icon = it.kind === 'leg' ? '✈️' : it.kind === 'general' ? '🧾' : '📍';
     const sub = it.kind === 'dest'
-      ? `${it.nights ? `${it.nights} ${it.nights === 1 ? 'noche' : 'noches'}` : 'Sin fechas'}${it.estSet && it.nights ? ` · ${cur} ${short(it.prevTotal / Math.max(1, it.nights))}/día` : ''}`
+      ? `${it.nights ? `${it.nights} ${it.nights === 1 ? 'noche' : 'noches'}` : 'Sin fechas'}${it.prevTotal && it.nights ? ` · ${cur} ${short(it.prevTotal / Math.max(1, it.nights))}/día` : ''}`
       : it.kind === 'leg' ? (it.booked.traslados ? 'Pasaje reservado' : esc(trip.legEst?.[it.ref]?.note || ''))
       : 'Seguro, visas, eSIM…';
+    const bItem = base?.items?.[it.key];
     const empty = !it.estSet && !it.realTotal;
-    return `<button class="bud-item ${it.kind} ${empty ? 'empty' : ''}" data-item="${it.key}">
+    const num = empty
+      ? `<em>＋ Estimar</em>${bItem !== undefined ? `<span>base ${short(bItem)}</span>` : ''}`
+      : `<b>${cur} ${short(it.prevTotal)}</b>${bItem !== undefined ? diff(it.prevTotal, bItem, (v) => `${cur} ${short(v)}`) : ''}${it.realTotal ? `<span>real ${short(it.realTotal)}</span>` : ''}`;
+    const head = `<button class="bud-item ${it.kind} ${empty ? 'empty' : ''}" data-item="${it.key}" ${it.kind !== 'leg' ? 'aria-expanded="false"' : ''}>
       <span class="bi-ic">${icon}</span>
       <span class="bi-main"><b>${esc(it.label)}</b><span>${sub}</span></span>
-      <span class="bi-num">${empty ? '<em>＋ Estimar</em>' : `<b>${cur} ${short(it.prevTotal)}</b>${base ? diff(it.prevTotal, base.items?.[it.key] ?? 0, (v) => `${cur} ${short(v)}`) : ''}${it.realTotal ? `<span>real ${short(it.realTotal)}</span>` : ''}`}</span>
+      <span class="bi-num">${num}</span>${it.kind !== 'leg' ? '<span class="bi-chev">⌄</span>' : ''}
     </button>`;
+    if (it.kind === 'leg') return head;
+    // Detalle por categoría de ese lugar
+    const bc = base?.itemCats?.[it.key] || {};
+    const rows = BUDGET_CATS.filter(([k]) => k !== 'traslados' || it.prev[k] || it.real[k] || bc[k])
+      .filter(([k]) => it.kind === 'dest' ? k !== 'traslados' : true)
+      .map(([k, ic, label]) => `<div class="bt-row">
+        <span class="bt-cat">${ic} ${label}</span>
+        <span class="muted">${base?.itemCats ? short(bc[k] || 0) : '—'}</span>
+        <span><b>${short(it.prev[k])}</b>${base?.itemCats ? diff(it.prev[k], bc[k] || 0) : ''}</span>
+        <span class="${it.real[k] > it.prev[k] + 0.5 ? 'warn-text' : 'muted'}">${short(it.real[k])}</span></div>`).join('');
+    return `<div class="bud-group" data-group="${it.key}">${head}
+      <div class="bud-detail" hidden>
+        <div class="bt-row bt-head"><span>En ${cur}</span><span>Base</span><span>Previsto</span><span>Real</span></div>
+        ${rows}
+        ${it.kind === 'dest' ? lodgingHtml(it) : ''}
+        <div class="bd-actions"><button class="btn small-btn" data-edit="${it.key}">✎ ${it.estSet ? 'Editar estimado' : 'Estimar costos'}</button></div>
+      </div></div>`;
   };
   html += `<div class="section-head mt"><h3>Por tramo</h3></div><div class="bud-list">${b.items.map(row).join('')}</div>`;
   el.innerHTML = html;
@@ -121,13 +179,36 @@ export async function renderBudget({ el, trip, refresh, segHtml, bindSeg, inTrip
     toast(base ? 'Línea base actualizada' : 'Línea base fijada: desde ahora vas a ver las diferencias');
     refresh();
   };
+  const openEdit = async (key) => {
+    const it = b.items.find((x) => x.key === key);
+    if (it.kind === 'dest') await editDestEstimate(trip, dests.find((d) => d.id === it.ref), countryOf(it.ref));
+    else if (it.kind === 'leg') await editLegEstimate(trip, it.ref, it.label);
+    else await editGeneralEstimate(trip);
+    try { sessionStorage.setItem('pv.budOpen', key); } catch { /* */ }
+    refresh();
+  };
   el.querySelectorAll('[data-item]').forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.dataset.item;
+      const det = btn.parentElement.querySelector('.bud-detail');
+      if (!det) return openEdit(key);
+      det.hidden = !det.hidden;
+      btn.setAttribute('aria-expanded', String(!det.hidden));
+      btn.classList.toggle('open', !det.hidden);
+    };
+  });
+  el.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => openEdit(btn.dataset.edit); });
+  el.querySelectorAll('[data-lodging]').forEach((btn) => {
     btn.onclick = async () => {
-      const it = b.items.find((x) => x.key === btn.dataset.item);
-      if (it.kind === 'dest') await editDestEstimate(trip, dests.find((d) => d.id === it.ref), countryOf(it.ref));
-      else if (it.kind === 'leg') await editLegEstimate(trip, it.ref, it.label);
-      else await editGeneralEstimate(trip);
+      const d = dests.find((x) => x.id === btn.dataset.lodging);
+      await editLodgingLine(trip, d, countryOf(d.id), +btn.dataset.idx);
+      try { sessionStorage.setItem('pv.budOpen', `dest:${d.id}`); } catch { /* */ }
       refresh();
     };
   });
+  // Volver a abrir el destino que se estaba editando
+  try {
+    const k = sessionStorage.getItem('pv.budOpen');
+    if (k) { sessionStorage.removeItem('pv.budOpen'); el.querySelector(`[data-group="${CSS.escape(k)}"] [data-item]`)?.click(); }
+  } catch { /* */ }
 }
