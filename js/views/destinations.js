@@ -5,6 +5,7 @@ import { payLine } from '../money.js';
 import { editTransfer, isTransfer, transferRow } from './transfers.js';
 import { editActivity, activityCard, inDestination, isProgram, activityIcon, ACTIVITY_TYPES } from './activities.js';
 import { renderRouteMap } from './map.js';
+import { renderRoute } from './route.js';
 import { parseCoords, fmtCoords } from '../worldmap.js';
 import { editStay, lodgingIcon, stayStatusLabel, isStay, uncoveredNights } from './stays.js';
 
@@ -36,7 +37,7 @@ const infoBlock = (obj, fields) => {
 
 const byDate = (a, b) => (a.startDate || '9999').localeCompare(b.startDate || '9999') || (a.createdAt || '').localeCompare(b.createdAt || '');
 
-async function editCountry(trip, c = {}) {
+export async function editCountry(trip, c = {}) {
   const res = await form({
     title: c.id ? 'Editar país' : 'Agregar país',
     onDelete: c.id ? true : undefined,
@@ -65,7 +66,7 @@ async function removeDestination(trip, d) {
   await repo.remove('destinations', d.id);
 }
 
-async function editDestination(trip, countries, d = {}, countryId, suggestedStart) {
+export async function editDestination(trip, countries, d = {}, countryId, suggestedStart) {
   const res = await form({
     title: d.id ? 'Editar destino' : 'Agregar destino',
     onDelete: d.id ? true : undefined,
@@ -111,8 +112,8 @@ function range(list) {
   const n = nights(starts[0], ends.at(-1));
   return `${fmtDay(starts[0])} – ${fmtDay(ends.at(-1))}${n ? ` · ${n} ${n === 1 ? 'noche' : 'noches'}` : ''}`;
 }
-const nightsTxt = (n) => `${n} ${n === 1 ? 'noche' : 'noches'}`;
-const datesTxt = (a, b) => `${a ? fmtDay(a) : 'Sin fecha'}${b && b !== a ? ` → ${fmtDay(b)}` : ''}`;
+export const nightsTxt = (n) => `${n} ${n === 1 ? 'noche' : 'noches'}`;
+export const datesTxt = (a, b) => `${a ? fmtDay(a) : 'Sin fecha'}${b && b !== a ? ` → ${fmtDay(b)}` : ''}`;
 
 // Línea de estado del alojamiento de un destino (para la lista).
 function stayLine(d, stays) {
@@ -144,124 +145,7 @@ export async function renderDestinations({ el, trip, refresh, sub }) {
     return renderRouteMap({ el: el.querySelector('#mapHost'), trip, dests, countries, refresh });
   }
 
-  // Recorrido: todos los destinos en orden de fecha (los sin fecha, al final).
-  const route = [...dests].sort(byDate);
-  const lastEnd = route.map((d) => d.endDate || d.startDate).filter(Boolean).sort().at(-1);
-
-  // Cada traslado vive en un "tramo": antes del primer destino ('start') o después de un destino (su id).
-  // Si no tiene tramo asignado (cargado desde Reservas), se ubica por fecha.
-  // Orden dentro del tramo: fecha, hora (los sin hora al final del día) y orden de carga.
-  const legKey = (x) => `${x.startDate || '9999'}${x.startTime || '99:99'}${x.createdAt || ''}`;
-  const transfers = bookings.filter(isTransfer).sort((x, y) => legKey(x).localeCompare(legKey(y)));
-  const dated = route.filter((d) => d.startDate);
-  const gapOf = (t) => {
-    if (t.gap === 'start' || route.some((d) => d.id === t.gap)) return t.gap;
-    return (t.startDate && dated.filter((d) => d.startDate < t.startDate).at(-1)?.id) || 'start';
-  };
-  const inGap = (key) => transfers.filter((t) => gapOf(t) === key);
-
-  const gapHtml = (key, from, to) => {
-    const legs = inGap(key);
-    const label = !from ? `¿Cómo llegás a ${esc(to.name)}?` : !to ? `¿Cómo volvés desde ${esc(from.name)}?` : `¿Cómo vas de ${esc(from.name)} a ${esc(to.name)}?`;
-    return `<div class="gap ${legs.length ? 'has-legs' : ''}">
-      ${legs.map(transferRow).join('')}
-      <button class="gap-add" data-gap="${key}">${legs.length ? '＋ Agregar otro tramo' : `＋ ${label}`}</button>
-    </div>`;
-  };
-
-  const destCard = (d) => {
-    const n = nights(d.startDate, d.endDate);
-    return `<a class="card dest-card" href="#/viaje/${trip.id}/destinos/${d.id}">
-      <span class="dot"></span>
-      <span class="row-main"><strong>${esc(d.name)}</strong>
-        <span class="small muted">${datesTxt(d.startDate, d.endDate)}${n ? ` · ${nightsTxt(n)}` : ''}</span>
-        ${stayLine(d, staysOf(d))}</span>
-      <span class="muted chev">›</span>
-    </a>`;
-  };
-
-  const countryBand = (c) => {
-    const list = route.filter((d) => d.countryId === c.id);
-    return `<div class="country-band">
-      <button class="country-head" data-country="${c.id}">
-        <span class="flag">${flag(c.code)}</span>
-        <span class="row-main"><strong>${esc(c.name)}</strong><span class="small muted">${range(list) || `${list.length} destinos`}</span></span>
-        <span class="muted">✎</span>
-      </button>
-      ${infoBlock(c, COUNTRY_INFO) || c.notes ? `<div class="country-info">${infoBlock(c, COUNTRY_INFO)}${c.notes ? `<p class="small notes">${esc(c.notes)}</p>` : ''}</div>` : ''}
-    </div>`;
-  };
-
-  if (!countries.length) {
-    el.innerHTML = emptyState('🌎', 'Agregá los países que vas a visitar y, dentro de cada uno, sus destinos con fechas.', 'Agregar país');
-  } else {
-    const missingTotal = dests.reduce((n, d) => n + uncoveredNights(d, staysOf(d)).length, 0);
-    let html = `<section class="card summary"><div class="stats">
-        <div><span class="muted small">Países</span><strong>${countries.length}</strong></div>
-        <div><span class="muted small">Destinos</span><strong>${dests.length}</strong></div>
-        <div><span class="muted small">Noches sin alojamiento</span><strong class="${missingTotal ? 'warn-text' : ''}">${missingTotal}</strong></div>
-        ${range(dests) ? `<div class="full-stat"><span class="muted small">Recorrido</span><strong class="fs-sm">${range(dests)}</strong></div>` : ''}
-      </div></section>${viewSeg}<div class="route">`;
-    if (route.length) {
-      html += `<div class="home-pin">🏠 Salida</div>` + gapHtml('start', null, route[0]);
-      let prevCountry = null;
-      route.forEach((d, i) => {
-        if (d.countryId !== prevCountry) { const c = countryOf(d); if (c) html += countryBand(c); prevCountry = d.countryId; }
-        html += destCard(d) + gapHtml(d.id, d, route[i + 1]);
-      });
-      html += `<div class="home-pin">🏠 Vuelta</div>`;
-    }
-    // Países todavía sin destinos
-    for (const c of countries.filter((c) => !route.some((d) => d.countryId === c.id))) {
-      html += countryBand(c) + `<button class="gap-add solo" data-add-dest="${c.id}">＋ Agregar el primer destino en ${esc(c.name)}</button>`;
-    }
-    el.innerHTML = html + `</div>${fab('Agregar')}`;
-  }
-
-  bindView();
-  const openNew = (d) => { if (d?.id) location.hash = `#/viaje/${trip.id}/destinos/${d.id}`; else refresh(); };
-  const newDestination = async (countryId) => {
-    let cs = countries, cid = countryId;
-    if (!cs.length) { const c = await editCountry(trip); if (!c?.id) return refresh(); cs = [c]; cid = c.id; }
-    openNew(await editDestination(trip, cs, {}, cid || route.at(-1)?.countryId || cs[0].id, lastEnd || trip.startDate));
-  };
-  el.querySelectorAll('[data-add]').forEach((b) => {
-    b.onclick = async () => {
-      if (!countries.length) {
-        const c = await editCountry(trip);
-        return c?.id ? openNew(await editDestination(trip, [c], {}, c.id, trip.startDate)) : refresh();
-      }
-      const op = await actionSheet('Agregar', [{ id: 'dest', label: '📍  Destino' }, { id: 'country', label: '🌎  País' }]);
-      if (op === 'dest') return newDestination();
-      if (op === 'country') {
-        const c = await editCountry(trip);
-        return c?.id ? openNew(await editDestination(trip, [...countries, c], {}, c.id, lastEnd || trip.startDate)) : refresh();
-      }
-    };
-  });
-  el.querySelectorAll('[data-add-dest]').forEach((b) => { b.onclick = () => newDestination(b.dataset.addDest); });
-  el.querySelectorAll('[data-gap]').forEach((b) => {
-    b.onclick = async () => {
-      const key = b.dataset.gap;
-      const idx = key === 'start' ? -1 : route.findIndex((d) => d.id === key);
-      const from = idx >= 0 ? route[idx] : null, to = route[idx + 1] || null;
-      const prevLeg = inGap(key).at(-1); // si ya hay un tramo, el siguiente sale de donde llegó ese
-      await editTransfer(trip, {}, {
-        gap: key,
-        from: prevLeg?.to || from?.name,
-        to: to?.name,
-        date: prevLeg?.endDate || (from ? from.endDate : trip.startDate || to?.startDate) || trip.startDate,
-        mode: from && to ? 'bus' : 'vuelo',
-      });
-      refresh();
-    };
-  });
-  el.querySelectorAll('[data-transfer]').forEach((b) => {
-    b.onclick = async () => { await editTransfer(trip, transfers.find((x) => x.id === b.dataset.transfer)); refresh(); };
-  });
-  el.querySelectorAll('[data-country]').forEach((b) => {
-    b.onclick = async () => { await editCountry(trip, countries.find((x) => x.id === b.dataset.country)); refresh(); };
-  });
+  return renderRoute({ el, trip, refresh, countries, dests, bookings, viewSeg, bindView });
 }
 
 // Ficha de un destino: datos, alojamientos y notas.
