@@ -20,7 +20,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.12.1';
+const APP_VERSION = '1.12.2';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
@@ -172,6 +172,15 @@ function importBackup() {
         const { applyBaselineFile } = await import('./budget.js');
         const { trip, lost, adjusted } = await applyBaselineFile(data, repo, state.trip);
         toast(`Línea base cargada en «${trip.name}»${adjusted.length ? ` (${adjusted.join('; ')})` : ''}${lost.length ? `. Sin ubicar (van a Generales): ${lost.join(', ')}` : ''}`, { label: 'Ver', onClick: () => { try { localStorage.setItem('pv.expView', 'presupuesto'); } catch { /* */ } location.hash = `#/viaje/${trip.id}/gastos`; } });
+        route();
+        return;
+      }
+      if (data?.app === 'portal-viajes' && data.kind === 'durations') {
+        const { applyDurationsFile, undoChanges } = await import('./views/route.js');
+        const { trip, notes, skipped, undo } = await applyDurationsFile(data, state.trip);
+        toast(`${notes.length ? notes.join(' · ') : 'Las fechas ya coincidían'}. Vuelta bloqueada el ${trip.endDate.split('-').reverse().slice(0, 2).join('/')}.${skipped.length ? ` Sin tocar: ${skipped.join(', ')}.` : ''}`,
+          { label: 'Deshacer', onClick: async () => { await undoChanges(undo); route(); } });
+        location.hash = `#/viaje/${trip.id}/destinos`;
         route();
         return;
       }
