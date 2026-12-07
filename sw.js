@@ -1,7 +1,7 @@
 // Service worker: guarda la app completa en caché para usarla sin conexión.
 // Al publicar una versión nueva, subí VERSION: el navegador baja la nueva
 // versión en segundo plano y la app ofrece "Actualizar".
-const VERSION = 'v1.9.0';
+const VERSION = 'v1.10.0';
 const CACHE = `portal-viajes-${VERSION}`;
 
 const APP_SHELL = [

@@ -1,9 +1,11 @@
 import { repo } from '../repo.js';
 import { form, emptyState, fab, toast, actionSheet } from '../ui.js';
-import { esc, fmtDay, today } from '../utils.js';
-import { paymentFields, payLine } from '../money.js';
-import { editStay, lodgingIcon } from './stays.js';
+import { esc, fmtDay, fmtMoney, today, flag } from '../utils.js';
+import { paymentFields, payLine, toTrip, paidOf, isPlanned, tripCur } from '../money.js';
+import { editStay, lodgingIcon, stayStatusLabel, isStay, uncoveredNights } from './stays.js';
 import { editTransfer, isTransfer, transferIcon, duration } from './transfers.js';
+import { editActivity, activityIcon, activityStatusLabel, isProgram, programDays } from './activities.js';
+import { nights, nightsTxt } from './destinations.js';
 
 export const BOOKING_TYPES = [
   ['vuelo', '✈️ Vuelo'], ['alojamiento', '🏨 Alojamiento'], ['transporte', '🚌 Transporte / ferry'],
@@ -41,42 +43,178 @@ async function editBooking(trip, b = {}) {
 const when = (b) => [b.startDate && fmtDay(b.startDate), b.startTime].filter(Boolean).join(' ')
   + (b.endDate && b.endDate !== b.startDate ? ` → ${fmtDay(b.endDate)}${b.endTime ? ' ' + b.endTime : ''}` : (b.endTime ? ` → ${b.endTime}` : ''));
 
-export async function renderBookings({ el, trip, refresh }) {
-  const list = (await repo.list('bookings', trip.id))
-    .sort((a, b) => `${a.startDate || '9999'}${a.startTime || ''}`.localeCompare(`${b.startDate || '9999'}${b.startTime || ''}`));
-  if (!list.length) {
-    el.innerHTML = emptyState('🎫', 'Guardá pasajes, alojamientos, seguros y entradas con su código de reserva y lo que falta pagar.', 'Agregar reserva');
-  } else {
-    const t = today();
-    const upcoming = list.filter((b) => !b.startDate || (b.endDate || b.startDate) >= t);
-    const past = list.filter((b) => !upcoming.includes(b));
-    const card = (b) => `<article class="card booking ${b.status === 'pendiente' ? 'pending' : ''}" data-id="${b.id}">
-      <div class="booking-head"><span class="row-icon">${isTransfer(b) ? transferIcon(b) : b.type === 'alojamiento' && b.lodgingType ? lodgingIcon(b.lodgingType) : bookingIcon(b.type)}</span>
-        <div class="row-main"><strong>${esc(b.title)}</strong><span class="small muted">${[esc(b.provider || ''), when(b), isTransfer(b) ? duration(b) : ''].filter(Boolean).join(' · ')}</span></div>
-        ${b.status === 'pendiente' ? '<span class="chip warn">Pendiente</span>' : b.status === 'opcion' ? '<span class="chip muted">Opción</span>' : ''}</div>
-      ${b.code ? `<button class="code" data-copy="${esc(b.code)}" title="Copiar">${esc(b.code)} <span class="small">⧉</span></button>` : ''}
-      ${b.location ? `<a class="small link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.location)}">📍 ${esc(b.location)}</a>` : ''}
-      ${b.legs ? `<p class="small notes">${esc(b.legs)}</p>` : ''}
-      ${b.baggage ? `<p class="small muted">🧳 ${esc(b.baggage)}</p>` : ''}
-      ${b.cost ? `<p class="small muted">${payLine(b)}</p>` : ''}
-      ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
-      ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
-    </article>`;
-    el.innerHTML = `<div class="list">${upcoming.map(card).join('')}</div>
-      ${past.length ? `<h4 class="group">Pasadas</h4><div class="list faded">${past.map(card).join('')}</div>` : ''}
-      ${fab('Agregar reserva')}`;
-  }
+// Categorías de la pestaña Reservas
+const CATS = [
+  ['pasajes', '✈️', 'Pasajes'], ['alojamientos', '🛏️', 'Alojamiento'],
+  ['actividades', '🎯', 'Actividades'], ['otros', '🛡️', 'Otros'],
+];
+const BOOKED_ACT = ['confirmada', 'pagada', 'pendiente', 'opcion'];
 
+const statusChip = (s, label) => (s === 'pendiente' ? `<span class="chip warn">${label}</span>`
+  : s === 'opcion' ? '<span class="chip muted">Opción</span>'
+  : s === 'pagada' ? `<span class="chip ok">${label}</span>` : `<span class="chip">${label}</span>`);
+const codeBtn = (c) => (c ? `<button class="code sm" data-copy="${esc(c)}" title="Copiar">${esc(c)} <span class="small">⧉</span></button>` : '');
+const mapLink = (q) => (q ? `<a class="small link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}">📍 ${esc(q)}</a>` : '');
+// "Montevideo (MVD)" → ciudad + código
+const place = (s) => { const m = String(s || '').match(/^(.*?)\s*\(([A-Z0-9]{3})\)\s*$/); return m ? { city: m[1], code: m[2] } : { city: s || '', code: '' }; };
+
+// Resumen de una categoría: cantidad, total y lo que falta pagar (en la moneda del viaje)
+function sumOf(trip, items) {
+  let cost = 0, paid = 0; const missing = new Set();
+  for (const o of items.filter(isPlanned)) {
+    const c = toTrip(o.cost, o.currency, trip);
+    if (c === null) { missing.add(o.currency); continue; }
+    cost += c; paid += toTrip(paidOf(o), o.currency, trip);
+  }
+  return { cost, due: Math.max(0, cost - paid), missing: [...missing] };
+}
+const sumCard = (trip, items, extra = '') => {
+  const s = sumOf(trip, items), cur = tripCur(trip);
+  const n = items.filter((o) => o.status !== 'opcion').length;
+  return `<section class="card res-sum">
+    <div><strong>${n}</strong><span>reservad${n === 1 ? 'a' : 'as'}</span></div>
+    <div><strong>${s.cost ? fmtMoney(s.cost, cur) : '—'}</strong><span>total</span></div>
+    <div><strong class="${s.due > 0.005 ? 'warn-text' : 'ok-text'}">${s.cost ? (s.due > 0.005 ? fmtMoney(s.due, cur) : 'Todo') : '—'}</strong><span>${s.due > 0.005 ? 'falta pagar' : s.cost ? 'pagado' : 'falta pagar'}</span></div>
+    ${s.missing.length ? `<p class="small warn-text full">Falta la cotización de ${s.missing.join(', ')} (⋯ → Cotizaciones)</p>` : ''}
+    ${extra}
+  </section>`;
+};
+
+// ---- Tarjetas ----
+function ticketCard(b) {
+  const f = place(b.from), t = place(b.to), dur = duration(b);
+  const sameDay = !b.endDate || b.endDate === b.startDate;
+  return `<article class="card ticket ${b.status === 'opcion' ? 'option' : ''} ${b.status === 'pendiente' ? 'pending' : ''}" data-id="${b.id}">
+    <div class="tk-top"><span class="tk-ic">${transferIcon(b)}</span>
+      <span class="tk-prov">${esc(b.provider || (b.type === 'vuelo' ? 'Vuelo' : 'Traslado'))}</span>
+      ${b.status !== 'confirmada' ? statusChip(b.status, stayStatusLabel(b.status)) : ''}</div>
+    <div class="tk-route">
+      <div class="tk-end ${f.code ? '' : 'city'}"><b>${esc(f.code || f.city)}</b>${f.code ? `<span>${esc(f.city)}</span>` : ''}<em>${esc(b.startTime || '')}</em></div>
+      <div class="tk-mid"><span>${dur || ''}</span><i></i><span>${b.tzDiff ? `${b.tzDiff > 0 ? '+' : ''}${b.tzDiff} h` : ''}</span></div>
+      <div class="tk-end r ${t.code ? '' : 'city'}"><b>${esc(t.code || t.city)}</b>${t.code ? `<span>${esc(t.city)}</span>` : ''}<em>${esc(b.endTime || '')}</em></div>
+    </div>
+    <div class="tk-date">${b.startDate ? fmtDay(b.startDate) : 'Sin fecha'}${sameDay ? '' : ` → llega ${fmtDay(b.endDate)}`}</div>
+    ${b.legs ? `<p class="small notes tk-legs">${esc(b.legs)}</p>` : ''}
+    <div class="tk-foot">${codeBtn(b.code)}${b.baggage ? `<span class="small muted">🧳 ${esc(b.baggage)}</span>` : ''}</div>
+    ${b.cost ? `<p class="small muted">${payLine(b)}</p>` : ''}
+    ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
+    ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
+  </article>`;
+}
+
+function stayCard(b, dest, country) {
+  const n = nights(b.startDate, b.endDate);
+  return `<article class="card lodge ${b.status === 'opcion' ? 'option' : ''} ${b.status === 'pendiente' ? 'pending' : ''}" data-id="${b.id}">
+    <div class="booking-head"><span class="row-icon">${lodgingIcon(b.lodgingType)}</span>
+      <div class="row-main"><strong>${esc(b.title)}</strong>
+      <span class="small muted">${dest ? `${country ? flag(country.code) + ' ' : ''}${esc(dest.name)}` : 'Sin destino'}${b.provider ? ` · ${esc(b.provider)}` : ''}</span></div>
+      ${statusChip(b.status, stayStatusLabel(b.status))}</div>
+    <div class="lg-dates">
+      <div><span>Check-in</span><b>${b.startDate ? fmtDay(b.startDate) : '—'}</b>${b.startTime ? `<em>desde ${esc(b.startTime)}</em>` : ''}</div>
+      <div class="lg-n"><b>${n}</b><span>${n === 1 ? 'noche' : 'noches'}</span></div>
+      <div class="r"><span>Check-out</span><b>${b.endDate ? fmtDay(b.endDate) : '—'}</b>${b.endTime ? `<em>hasta ${esc(b.endTime)}</em>` : ''}</div>
+    </div>
+    ${b.cost ? `<p class="small muted">${payLine(b)}${n > 1 ? ` · ${fmtMoney(b.cost / n, b.currency)}/noche` : ''}</p>` : ''}
+    <div class="tk-foot">${codeBtn(b.code)}</div>
+    ${mapLink(b.location)}
+    ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
+    ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
+  </article>`;
+}
+
+function actCard(a, dest, kids) {
+  const prog = isProgram(a), days = prog ? programDays(a, kids) : [];
+  const whenTxt = a.date ? `${fmtDay(a.date)}${a.time ? ' ' + esc(a.time) : ''}${days.length > 1 ? ` → ${fmtDay(days.at(-1))} · ${days.length} días` : ''}` : 'Sin fecha';
+  return `<article class="card act ${a.status === 'opcion' ? 'option' : ''} ${a.status === 'pendiente' ? 'pending' : ''}" data-act="${a.id}">
+    <div class="booking-head"><span class="row-icon">${activityIcon(a.kind)}</span>
+      <div class="row-main"><strong>${esc(a.title)}</strong>
+      <span class="small muted">${[esc(a.provider || ''), dest ? esc(dest.name) : ''].filter(Boolean).join(' · ')}</span></div>
+      ${a.status && a.status !== 'plan' ? statusChip(a.status, activityStatusLabel(a.status)) : ''}</div>
+    <span class="small">${whenTxt}${prog && kids.length ? ` · ${kids.length} actividades` : ''}</span>
+    ${a.cost ? `<span class="small muted">${payLine(a)}</span>` : ''}
+    ${mapLink(a.place)}
+    ${a.notes ? `<span class="small notes">${esc(a.notes)}</span>` : ''}
+  </article>`;
+}
+
+function otherCard(b) {
+  return `<article class="card booking ${b.status === 'pendiente' ? 'pending' : ''} ${b.status === 'opcion' ? 'option' : ''}" data-id="${b.id}">
+    <div class="booking-head"><span class="row-icon">${bookingIcon(b.type)}</span>
+      <div class="row-main"><strong>${esc(b.title)}</strong><span class="small muted">${[esc(b.provider || ''), when(b)].filter(Boolean).join(' · ')}</span></div>
+      ${b.status !== 'confirmada' ? statusChip(b.status, { pendiente: 'Pendiente', pagada: 'Pagada' }[b.status] || 'Opción') : ''}</div>
+    ${codeBtn(b.code)}
+    ${mapLink(b.location)}
+    ${b.cost ? `<p class="small muted">${payLine(b)}</p>` : ''}
+    ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
+    ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
+  </article>`;
+}
+
+export async function renderBookings({ el, trip, refresh }) {
+  const [bookings, acts, dests, countries] = await Promise.all(['bookings', 'itinerary', 'destinations', 'countries'].map((s) => repo.list(s, trip.id)));
+  const key = (o) => `${o.startDate || o.date || '9999'}${o.startTime || o.time || ''}`;
+  const sorted = (xs) => [...xs].sort((a, b) => key(a).localeCompare(key(b)));
+  const destOf = (id) => dests.find((d) => d.id === id);
+  const countryOf = (d) => d && countries.find((c) => c.id === d.countryId);
+  const t = today();
+  const isPast = (o) => (o.endDate || o.startDate || o.date || '9999') < t;
+
+  const tickets = sorted(bookings.filter(isTransfer));
+  const stays = sorted(bookings.filter(isStay));
+  const actBookings = bookings.filter((b) => b.type === 'actividad');
+  const activities = sorted(acts.filter((a) => !a.parentId && (BOOKED_ACT.includes(a.status) || Number(a.cost) > 0 || a.provider)));
+  const others = sorted(bookings.filter((b) => !isTransfer(b) && !isStay(b) && b.type !== 'actividad'));
+  const count = { pasajes: tickets.length, alojamientos: stays.length, actividades: activities.length + actBookings.length, otros: others.length };
+
+  let cat = 'pasajes';
+  try { cat = localStorage.getItem('pv.resCat') || cat; } catch { /* */ }
+  if (!CATS.some(([k]) => k === cat)) cat = 'pasajes';
+
+  const tabs = `<div class="res-tabs" role="tablist">${CATS.map(([k, ic, label]) => `<button role="tab" data-cat="${k}" class="${k === cat ? 'on' : ''}" aria-selected="${k === cat}">
+    <span>${ic}</span>${label}${count[k] ? `<em>${count[k]}</em>` : ''}</button>`).join('')}</div>`;
+
+  // Lista con próximas / opciones / pasadas
+  const sections = (items, card, empty) => {
+    if (!items.length) return `<p class="small muted pad">${empty}</p>`;
+    const opts = items.filter((o) => o.status === 'opcion');
+    const real = items.filter((o) => o.status !== 'opcion');
+    const up = real.filter((o) => !isPast(o)), past = real.filter(isPast);
+    return `<div class="list">${up.map(card).join('')}</div>
+      ${opts.length ? `<h4 class="group">Opciones para comparar</h4><div class="list">${opts.map(card).join('')}</div>` : ''}
+      ${past.length ? `<h4 class="group">Ya pasaron</h4><div class="list faded">${past.map(card).join('')}</div>` : ''}`;
+  };
+
+  let body = '';
+  if (cat === 'pasajes') {
+    body = sumCard(trip, tickets) + sections(tickets, ticketCard, 'Vuelos, buses y ferris con horario, escalas, equipaje y código. También los podés cargar entre destinos desde el Recorrido.');
+  } else if (cat === 'alojamientos') {
+    const missing = dests.filter((d) => d.startDate).sort((a, b) => a.startDate.localeCompare(b.startDate))
+      .map((d) => ({ d, n: uncoveredNights(d, stays.filter((s) => s.destinationId === d.id)).length })).filter((x) => x.n);
+    const booked = stays.filter((s) => s.status !== 'opcion').reduce((n, s) => n + nights(s.startDate, s.endDate), 0);
+    const extra = `<p class="small muted full">${nightsTxt(booked)} reservadas${missing.length ? '' : ' · todas las noches cubiertas ✓'}</p>`;
+    body = sumCard(trip, stays, extra)
+      + (missing.length ? `<div class="alert"><b>Noches sin alojamiento</b>${missing.map(({ d, n }) => `<a href="#/viaje/${trip.id}/destinos/${d.id}">${esc(d.name)} · ${nightsTxt(n)} ›</a>`).join('')}</div>` : '')
+      + sections(stays, (b) => stayCard(b, destOf(b.destinationId), countryOf(destOf(b.destinationId))), 'Hoteles, hostels y Airbnbs con check-in, check-out, dirección y código.');
+  } else if (cat === 'actividades') {
+    const kidsOf = (a) => acts.filter((x) => x.parentId === a.id);
+    const dateOf = (a) => ({ ...a, startDate: a.date, endDate: a.endDate || (isProgram(a) ? programDays(a, kidsOf(a)).at(-1) : a.date) });
+    const items = sorted([...activities.map(dateOf), ...actBookings]);
+    body = sumCard(trip, items) + sections(items, (o) => (o.type === 'actividad' ? otherCard(o)
+      : actCard(o, destOf(o.destinationId), kidsOf(o))), 'Cursos, excursiones y entradas con agencia, precio y estado. Las cargás desde cada destino o el itinerario.');
+  } else {
+    body = sumCard(trip, others) + sections(others, otherCard, 'Seguro de viaje, alquiler de auto, eSIM, visas…');
+  }
+  el.innerHTML = tabs + body + fab('Agregar');
+
+  el.querySelectorAll('[data-cat]').forEach((b) => {
+    b.onclick = () => { try { localStorage.setItem('pv.resCat', b.dataset.cat); } catch { /* */ } refresh(); };
+  });
   el.querySelectorAll('[data-add]').forEach((b) => {
     b.onclick = async () => {
-      const kind = await actionSheet('Nueva reserva', [
-        { id: 'transfer', label: '✈️  Pasaje / traslado' },
-        { id: 'stay', label: '🛏️  Alojamiento' },
-        { id: 'other', label: '🎟️  Otra (seguro, auto, entrada…)' },
-      ]);
-      if (kind === 'transfer') await editTransfer(trip, {}, { date: trip.startDate });
-      if (kind === 'stay') await editStay(trip, null, {});
-      if (kind === 'other') await editBooking(trip);
+      if (cat === 'pasajes') await editTransfer(trip, {}, { date: trip.startDate });
+      else if (cat === 'alojamientos') await editStay(trip, null, {});
+      else if (cat === 'actividades') await editActivity(trip, {}, { status: 'confirmada' });
+      else await editBooking(trip);
       refresh();
     };
   });
@@ -88,12 +226,18 @@ export async function renderBookings({ el, trip, refresh }) {
   });
   el.querySelectorAll('article[data-id]').forEach((c) => {
     c.onclick = async (e) => {
-      if (e.target.closest('a')) return;
-      const b = list.find((x) => x.id === c.dataset.id);
-      if (b.type === 'alojamiento') await editStay(trip, null, b);
+      if (e.target.closest('a,button')) return;
+      const b = bookings.find((x) => x.id === c.dataset.id);
+      if (isStay(b)) await editStay(trip, null, b);
       else if (isTransfer(b)) await editTransfer(trip, b);
       else await editBooking(trip, b);
       refresh();
+    };
+  });
+  el.querySelectorAll('article[data-act]').forEach((c) => {
+    c.onclick = async (e) => {
+      if (e.target.closest('a,button')) return;
+      await editActivity(trip, acts.find((x) => x.id === c.dataset.act)); refresh();
     };
   });
 }

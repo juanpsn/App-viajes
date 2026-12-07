@@ -20,7 +20,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
@@ -54,6 +54,14 @@ async function route(navigated = false) {
   }
 }
 
+// Tema: automático (según el sistema), claro u oscuro
+const THEMES = [['auto', 'Automático (como el sistema)'], ['light', 'Claro'], ['dark', 'Oscuro']];
+const getTheme = () => { try { return localStorage.getItem('pv.theme') || 'auto'; } catch { return 'auto'; } };
+function setTheme(t) {
+  try { if (t === 'auto') localStorage.removeItem('pv.theme'); else localStorage.setItem('pv.theme', t); } catch { /* */ }
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+}
+
 // Menú de opciones
 $('#menuBtn').onclick = async () => {
   const actions = [];
@@ -62,6 +70,7 @@ $('#menuBtn').onclick = async () => {
   actions.push(
     { id: 'export', label: '⬇️  Descargar respaldo (JSON)' },
     { id: 'import', label: '⬆️  Restaurar respaldo' },
+    { id: 'theme', label: `🌓  Tema: ${THEMES.find(([k]) => k === getTheme())[1]}` },
     { id: 'about', label: 'ℹ️  Acerca de la app' },
   );
   const op = await actionSheet(`Opciones · v${APP_VERSION}`, actions);
@@ -70,6 +79,10 @@ $('#menuBtn').onclick = async () => {
   if (op === 'export') exportBackup();
   if (op === 'import') importBackup();
   if (op === 'sync') syncMenu();
+  if (op === 'theme') {
+    const t = await actionSheet('Tema', THEMES.map(([id, label]) => ({ id, label: `${id === getTheme() ? '✓ ' : '    '}${label}` })));
+    if (t) setTheme(t);
+  }
   if (op === 'about') toast(sync.session()
     ? `Versión ${APP_VERSION}. Sincronizada con ${sync.session().email}.`
     : `Versión ${APP_VERSION}. Tus datos están sólo en este dispositivo: activá la sincronización o hacé respaldos.`);
