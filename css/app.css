@@ -542,3 +542,11 @@ dialog::backdrop { background: rgba(10,20,34,.5); }
 .bd-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: baseline; text-align: left; padding: 6px 0; font-size: .88rem; }
 .bd-line span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-lodging .link { justify-self: start; padding: 4px 0; }
+.stay-tags { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.stay-tags .stay-tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.stay-tag i { font-style: normal; color: var(--muted); }
+.dest-budget { display: grid; gap: 10px; margin-bottom: 18px; }
+.section-head.in { margin: 0; }
+.dest-budget .dest-bud { margin: 0; }
+.dest-budget .bd-lodging { margin: 0; }
+.bd-line.static { cursor: default; }

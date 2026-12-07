@@ -7,7 +7,7 @@ import { editActivity, activityCard, inDestination, isProgram, activityIcon, ACT
 import { renderRouteMap } from './map.js';
 import { renderRoute } from './route.js';
 import { computeBudget } from '../budget.js';
-import { editDestEstimate } from './budget.js';
+import { editDestEstimate, editLodgingLine } from './budget.js';
 import { inTripCurrency } from './expenses.js';
 import { tripCur } from '../money.js';
 import { parseCoords, fmtCoords } from '../worldmap.js';
@@ -177,12 +177,27 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
   // Presupuesto del destino
   const bud = computeBudget({ trip, dests: allDests, bookings, activities: allActs, expenses, inTripCurrency }).items.find((x) => x.key === `dest:${d.id}`);
   const cur = tripCur(trip);
-  const budHtml = !bud ? '' : bud.estSet || bud.realTotal ? `<button class="card dest-bud" data-est>
-      <div><span>Previsto</span><b>${fmtMoney(bud.prevTotal, cur)}</b></div>
-      <div><span>Real</span><b>${fmtMoney(bud.realTotal, cur)}</b></div>
-      ${n ? `<div><span>Por día</span><b>${fmtMoney(bud.prevTotal / n, cur)}</b></div>` : ''}
-      <em>${bud.estSet ? 'Editar estimado ›' : '＋ Estimar comida, transporte…'}</em>
-    </button>` : `<button class="card dest-bud empty" data-est><em>💰 ＋ Estimar costos de ${esc(d.name)}</em><span class="small muted">Alojamiento por noche, comida y transporte por día, actividades…</span></button>`;
+  const ecur = d.est?.currency || cur;
+  const lines = d.est?.lodging || [];
+  const lnights = lines.reduce((x, l) => x + (Number(l.nights) || 0), 0);
+  const restN = Math.max(0, n - lnights);
+  const lodgingList = `<div class="bd-lodging"><span class="bd-title">🛏️ Alojamiento estimado</span>
+      ${lines.map((l, i) => `<button class="bd-line" data-lodging="${i}"><span>${esc(l.name || 'Alojamiento')}</span>
+        <span class="muted">${l.nights} × ${fmtMoney(Number(l.price) || 0, ecur)}</span><b>${fmtMoney((Number(l.nights) || 0) * (Number(l.price) || 0), ecur)}</b></button>`).join('')}
+      ${(!lines.length || restN) && Number(d.est?.alojamiento) > 0 ? `<div class="bd-line static"><span>${lines.length ? 'Resto de las noches' : 'Por noche'}</span><span class="muted">${lines.length ? restN : n} × ${fmtMoney(d.est.alojamiento, ecur)}</span><b>${fmtMoney((lines.length ? restN : n) * d.est.alojamiento, ecur)}</b></div>` : ''}
+      ${lines.length && restN && !(Number(d.est?.alojamiento) > 0) ? `<span class="small warn-text">${nightsTxt(restN)} sin alojamiento estimado</span>` : ''}
+      ${lnights > n && n ? `<span class="small warn-text">Suman ${lnights} noches y el destino tiene ${n}</span>` : ''}
+      <button class="link small" data-lodging="-1">＋ ${lines.length ? 'Otro alojamiento' : 'Separar en varios alojamientos'}</button>
+    </div>`;
+  const budHtml = !bud ? '' : `<section class="card dest-budget">
+      <div class="section-head in"><h3>💰 Presupuesto</h3><button class="btn small-btn" data-est>${bud.estSet ? '✎ Estimado' : '＋ Estimar'}</button></div>
+      ${bud.estSet || bud.realTotal ? `<div class="dest-bud">
+        <div><span>Previsto</span><b>${fmtMoney(bud.prevTotal, cur)}</b></div>
+        <div><span>Real</span><b>${fmtMoney(bud.realTotal, cur)}</b></div>
+        ${n ? `<div><span>Por día</span><b>${fmtMoney(bud.prevTotal / n, cur)}</b></div>` : ''}
+      </div>` : '<p class="small muted">Alojamiento por noche, comida y transporte por día, actividades…</p>'}
+      ${lodgingList}
+    </section>`;
   const stayCard = (s) => {
     const sn = nights(s.startDate, s.endDate);
     return `<button class="card stay ${s.status === 'opcion' ? 'option' : ''}" data-stay="${s.id}">
@@ -228,6 +243,7 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
     if (r === 'deleted') location.hash = `#/viaje/${trip.id}/destinos`; else refresh();
   };
   el.querySelector('[data-est]').onclick = async () => { await editDestEstimate(trip, d, c); refresh(); };
+  el.querySelectorAll('[data-lodging]').forEach((b) => { b.onclick = async () => { await editLodgingLine(trip, d, c, +b.dataset.lodging); refresh(); }; });
   el.querySelector('[data-add-stay]').onclick = async () => {
     // Si ya hay alojamiento, el nuevo arranca en la primera noche sin cubrir.
     const start = missing[0] || d.startDate;

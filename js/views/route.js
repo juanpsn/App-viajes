@@ -118,15 +118,17 @@ export async function renderRoute({ el, trip, refresh, countries, dests, booking
 
   // Alojamiento de la parada
   const stayTag = (d) => {
-    const st = staysOf(d), booked = st.filter(isBookedStay);
-    const own = new Set(nights(d.startDate, d.endDate) ? stayNights(d) : []);
-    const outside = booked.flatMap(stayNights).filter((n) => !own.has(n)).length;
+    const st = staysOf(d), booked = st.filter(isBookedStay).sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+    const dn = nights(d.startDate, d.endDate);
+    const own = new Set(dn ? stayNights(d) : []);
     const missing = uncoveredNights(d, st).length;
-    const name = booked.map((s) => esc(s.title)).join(' · ');
-    if (!nights(d.startDate, d.endDate)) return name ? `<span class="stay-tag">${ICON.bed}${name}</span>` : '<span class="stay-tag muted">De paso</span>';
-    if (missing) return `<span class="stay-tag warn">${ICON.bed}${missing === nights(d.startDate, d.endDate) ? 'Sin alojamiento' : `${name} · faltan ${nightsTxt(missing)}`}</span>`;
-    if (outside) return `<span class="stay-tag warn">${ICON.bed}${name} · reserva fuera de fecha</span>`;
-    return `<span class="stay-tag ok">${ICON.bed}${name}</span>`;
+    if (!dn && !booked.length) return '<span class="stay-tag muted">De paso</span>';
+    const line = (s) => {
+      const off = stayNights(s).some((x) => !own.has(x));
+      const sn = nights(s.startDate, s.endDate);
+      return `<span class="stay-tag ${off ? 'warn' : 'ok'}">${ICON.bed}<span>${esc(s.title)}${booked.length > 1 && sn ? ` <i>· ${sn} n</i>` : ''}${off ? ' · fuera de fecha' : ''}</span></span>`;
+    };
+    return `<span class="stay-tags">${booked.map(line).join('')}${missing ? `<span class="stay-tag warn">${ICON.bed}${missing === dn ? 'Sin alojamiento' : `Faltan ${nightsTxt(missing)}`}</span>` : ''}</span>`;
   };
 
   const stopHtml = (d, i) => {
