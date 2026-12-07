@@ -25,6 +25,7 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
     const v = f.value ?? '';
     const req = f.required ? 'required' : '';
     const id = `f_${f.name}`;
+    if (f.type === 'note') return `<p class="field full small muted">${esc(f.label)}</p>`;
     let ctrl;
     if (f.type === 'select') {
       ctrl = `<select id="${id}" name="${f.name}" ${req}>${f.options.map((o) => {
@@ -61,6 +62,7 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
       e.preventDefault();
       const out = {};
       for (const fld of fields) {
+        if (fld.type === 'note') continue;
         let val = f.elements[fld.name].value.trim();
         if (fld.type === 'number') val = val === '' ? null : Number(val.replace(',', '.'));
         out[fld.name] = val;

@@ -2,6 +2,7 @@ import { repo } from './repo.js';
 import { persistent } from './db.js';
 import { toast, actionSheet, form, confirmBox } from './ui.js';
 import * as sync from './sync.js';
+import * as bridge from './bridge.js';
 import { editRates } from './money.js';
 import { renderTrips, editTrip } from './views/trips.js';
 import { renderItinerary } from './views/itinerary.js';
@@ -20,7 +21,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
@@ -67,6 +68,7 @@ $('#menuBtn').onclick = async () => {
   const actions = [];
   if (state.trip) actions.push({ id: 'edit', label: '✏️  Editar este viaje' }, { id: 'rates', label: '💱  Cotizaciones del viaje' });
   if (sync.configured()) actions.push({ id: 'sync', label: sync.session() ? '☁️  Sincronización' : '☁️  Activar sincronización' });
+  actions.push({ id: 'claude', label: bridge.connected() ? '🤖  Conexión con Claude' : '🤖  Conectar con Claude' });
   actions.push(
     { id: 'export', label: '⬇️  Descargar respaldo (JSON)' },
     { id: 'import', label: '⬆️  Restaurar respaldo' },
@@ -79,6 +81,7 @@ $('#menuBtn').onclick = async () => {
   if (op === 'export') exportBackup();
   if (op === 'import') importBackup();
   if (op === 'sync') syncMenu();
+  if (op === 'claude') claudeMenu();
   if (op === 'theme') {
     const t = await actionSheet('Tema', THEMES.map(([id, label]) => ({ id, label: `${id === getTheme() ? '✓ ' : '    '}${label}` })));
     if (t) setTheme(t);
@@ -148,6 +151,52 @@ async function syncMenu() {
     toast('Sincronización activada ✓');
   } catch (e) { toast(e.message); }
   route();
+}
+
+// Conexión con Claude (buzón en un repo privado de GitHub; ver bridge.js)
+const appliedText = (xs) => xs.map((a) => `${hhmm(a.at)} · ${a.note || a.file} (${a.changes} cambio${a.changes === 1 ? '' : 's'})`).join('\n');
+
+async function claudeMenu() {
+  if (!bridge.connected()) {
+    const res = await form({
+      title: 'Conectar con Claude',
+      submitLabel: 'Conectar',
+      fields: [
+        { name: 'info', label: 'Claude deja cambios en un repo privado de GitHub y la app los aplica sola. La app también sube ahí una copia de tus datos para que Claude los vea. El token queda sólo en este dispositivo.', type: 'note' },
+        { name: 'repo', label: 'Repo privado', value: 'juanpsn/App-viajes-datos', required: true, full: true },
+        { name: 'token', label: 'Token de GitHub (fine-grained, Contents: lectura y escritura)', type: 'password', required: true, full: true },
+      ],
+    });
+    if (!res) return;
+    try {
+      bridge.connect(res.repo, res.token);
+      toast('Conectando…');
+      const r = await bridge.check();
+      toast(r.applied.length ? `Conectado ✓ · se aplicaron ${r.applied.length} cambios de Claude` : 'Conectado con Claude ✓');
+    } catch (e) { toast(e.message); }
+    return route();
+  }
+  const st = bridge.status();
+  const title = `${bridge.config().repo} · última revisión: ${hhmm(st.last)}${st.error ? ' · ⚠️ ' + st.error : ''}`;
+  const op = await actionSheet(title, [
+    { id: 'now', label: '🔄  Revisar cambios ahora' },
+    { id: 'log', label: '📋  Últimos cambios aplicados' },
+    { id: 'off', label: '🔌  Desconectar este dispositivo' },
+  ]);
+  if (op === 'now') {
+    toast('Revisando…');
+    try {
+      const r = await bridge.check();
+      toast(r.applied.length ? `Se aplicaron ${r.applied.length} cambios de Claude ✓` : 'No hay cambios nuevos ✓');
+    } catch (e) { toast(e.message); }
+    return route();
+  }
+  if (op === 'log') {
+    return form({ title: 'Cambios de Claude', submitLabel: 'Cerrar', fields: [{ name: 'r', label: 'Aplicados en este dispositivo', type: 'textarea', rows: 12, readonly: true, value: appliedText(st.applied || []) || 'Todavía ninguno.', full: true }] });
+  }
+  if (op === 'off' && await confirmBox('Este dispositivo deja de recibir cambios de Claude y de subirle la copia de tus datos. ¿Desconectar?')) {
+    bridge.disconnect(); toast('Desconectado');
+  }
 }
 
 async function exportBackup() {
@@ -222,5 +271,11 @@ addEventListener('hashchange', () => route(true));
 sync.startSync((ev) => {
   if (ev === 'changed' && !document.getElementById('sheet').open) route();
   if (ev === 'expired') toast('La sesión de sincronización venció: volvé a entrar desde ⋯');
+});
+bridge.startBridge((ev, x) => {
+  if (ev === 'applied') {
+    toast(x.length === 1 ? `Claude: ${x[0].note || 'cambio aplicado'} ✓` : `Se aplicaron ${x.length} cambios de Claude ✓`);
+    if (!document.getElementById('sheet').open) route();
+  }
 });
 route(true).then(() => { if (!persistent) toast('Modo vista previa: los datos se borran al cerrar la página.'); });
