@@ -1,5 +1,5 @@
 // Utilidades de interfaz: hoja inferior con formularios, confirmaciones, avisos.
-import { esc } from './utils.js';
+import { esc, today } from './utils.js';
 
 const sheet = () => document.getElementById('sheet');
 
@@ -26,6 +26,12 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
     const req = f.required ? 'required' : '';
     const id = `f_${f.name}`;
     if (f.type === 'note') return `<p class="field full small muted">${esc(f.label)}</p>`;
+    if (f.type === 'payments') {
+      const rows = (Array.isArray(v) ? v : []).map(payRow).join('');
+      return `<div class="field full pay-list" data-pay="${f.name}"><span>${esc(f.label)}</span>
+        <div class="pay-rows">${rows}</div>
+        <button type="button" class="link small pay-add">＋ Agregar pago</button></div>`;
+    }
     let ctrl;
     if (f.type === 'select') {
       ctrl = `<select id="${id}" name="${f.name}" ${req}>${f.options.map((o) => {
@@ -41,6 +47,9 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
     return `<label class="field ${f.full ? 'full' : ''}" for="${id}"><span>${esc(f.label)}</span>${ctrl}</label>`;
   };
 
+  const payRow = (p = {}) => `<div class="pay-row"><input type="date" value="${esc(p.date || '')}" aria-label="Fecha del pago">
+    <input type="number" step="0.01" inputmode="decimal" value="${esc(p.amount ?? '')}" placeholder="Monto" aria-label="Monto del pago">
+    <button type="button" class="icon-btn pay-del" aria-label="Quitar pago">✕</button></div>`;
   body.innerHTML = `
     <form method="dialog" class="sheet-form">
       <div class="sheet-head"><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">✕</button></div>
@@ -56,6 +65,16 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
     let done = false;
     const finish = (val) => { if (done) return; done = true; dlg.close(); resolve(val); };
     body.querySelector('[data-close]').onclick = () => finish(null);
+    // Lista de pagos: agregar / quitar filas
+    body.querySelectorAll('.pay-list').forEach((pl) => {
+      const rows = pl.querySelector('.pay-rows');
+      const bindDel = () => rows.querySelectorAll('.pay-del').forEach((b) => { b.onclick = () => b.parentElement.remove(); });
+      pl.querySelector('.pay-add').onclick = () => {
+        rows.insertAdjacentHTML('beforeend', payRow({ date: today() }));
+        bindDel(); rows.lastElementChild.querySelector('input[type=number]').focus();
+      };
+      bindDel();
+    });
     const del = body.querySelector('[data-del]');
     if (del) del.onclick = async () => { if (await confirmBox('¿Eliminar este elemento?')) finish({ __delete: true }); };
     f.onsubmit = (e) => {
@@ -63,6 +82,16 @@ export function form({ title, fields, submitLabel = 'Guardar', onDelete }) {
       const out = {};
       for (const fld of fields) {
         if (fld.type === 'note') continue;
+        if (fld.type === 'payments') {
+          // Pagos con fecha; "paid" queda como la suma (lo que usa el resto de la app)
+          const list = [...body.querySelectorAll(`[data-pay="${fld.name}"] .pay-row`)].map((r) => {
+            const [d, a] = r.querySelectorAll('input');
+            return { date: d.value, amount: a.value.trim() === '' ? null : Number(a.value.replace(',', '.')) };
+          }).filter((p) => p.amount > 0);
+          out[fld.name] = list;
+          out.paid = list.length ? Math.round(list.reduce((x, p) => x + p.amount, 0) * 100) / 100 : null;
+          continue;
+        }
         let val = f.elements[fld.name].value.trim();
         if (fld.type === 'number') val = val === '' ? null : Number(val.replace(',', '.'));
         out[fld.name] = val;

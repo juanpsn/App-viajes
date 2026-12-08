@@ -568,3 +568,32 @@ dialog::backdrop { background: rgba(10,20,34,.5); }
 .leg-lock svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .leg-lock.on { background: var(--accent); color: var(--on-accent); border-left-color: var(--accent); }
 .leg-pill.locked { border-color: var(--accent); }
+
+/* Gastos: moneda para mostrar, pagos de reservas y gráfica */
+.exp-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.exp-top .seg { flex: 1; margin-bottom: 0; }
+.cur-pick { display: flex; align-items: center; gap: 6px; }
+.cur-pick select { font: inherit; font-weight: 600; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.row.pay .row-main > span:first-child { font-style: italic; }
+.pay-list .pay-rows { display: grid; gap: 6px; }
+.pay-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center; }
+.pay-row .icon-btn { width: 36px; height: 36px; color: var(--muted); }
+.pay-add { justify-self: start; }
+.spend-chart { --sv-base: var(--muted); --sv-1: #257de0; --sv-2: #f47230; --sv-3: #00b894; }
+:root[data-theme=dark] .spend-chart { --sv-1: #338ced; --sv-2: #e76624; --sv-3: #00a888; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .spend-chart { --sv-1: #338ced; --sv-2: #e76624; --sv-3: #00a888; } }
+.sv-wrap { position: relative; }
+.sv-wrap > svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.sv-leg svg, .sv-tip svg { flex: none; }
+.sv-grid { stroke: var(--line); stroke-width: 1; }
+.sv-ax { fill: var(--muted); font: 500 10px var(--body); }
+.sv-today { fill: var(--text); font-weight: 700; }
+.sv-now { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.sv-cross { stroke: var(--text); stroke-width: 1; opacity: .5; }
+.sv-tip { position: absolute; top: 0; pointer-events: none; background: var(--surface); color: var(--text); border: 1px solid var(--line);
+  border-radius: 10px; padding: 6px 9px; font-size: .74rem; box-shadow: var(--shadow); display: grid; gap: 2px; min-width: 170px; }
+.sv-tip > div { display: flex; align-items: center; gap: 6px; }
+.sv-tip b { margin-left: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
+.sv-legend { display: grid; gap: 4px; margin: 8px 0 6px; font-size: .82rem; }
+.sv-leg { display: flex; align-items: center; gap: 8px; }
+.sv-leg b { margin-left: auto; font-variant-numeric: tabular-nums; }

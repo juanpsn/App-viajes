@@ -243,3 +243,5 @@ export async function renderBookings({ el, trip, refresh }) {
     };
   });
 }
+
+export { editBooking as editAnyBooking };

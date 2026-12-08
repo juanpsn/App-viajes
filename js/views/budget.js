@@ -75,15 +75,17 @@ export async function editGeneralEstimate(trip) {
 }
 
 // ---- Vista ----
-export async function renderBudget({ el, trip, refresh, segHtml, bindSeg, inTripCurrency }) {
-  const cur = tripCur(trip);
+export async function renderBudget({ el, trip, refresh, segHtml, bindSeg, inTripCurrency, disp }) {
+  // Todo se calcula en la moneda del viaje y se muestra en la elegida (disp)
+  const k = disp?.k || 1;
+  const cur = disp?.code || tripCur(trip);
   const [dests, countries, bookings, activities, expenses] = await Promise.all(
     ['destinations', 'countries', 'bookings', 'itinerary', 'expenses'].map((s) => repo.list(s, trip.id)));
   const b = computeBudget({ trip, dests, bookings, activities, expenses, inTripCurrency });
   const base = trip.baseline;
-  const m = (v) => fmtMoney(v, cur);
+  const m = (v) => fmtMoney(v * k, cur);
   const num = new Intl.NumberFormat('es-UY', { maximumFractionDigits: 0 });
-  const short = (v) => num.format(Math.round(v));
+  const short = (v) => num.format(Math.round(v * k));
   const diff = (now, was, f = short) => {
     if (was === undefined || was === null) return '';
     const d = now - was;
@@ -124,7 +126,7 @@ export async function renderBudget({ el, trip, refresh, segHtml, bindSeg, inTrip
   const lodgingHtml = (it) => {
     const d = destOfItem(it); if (!d) return '';
     const lines = d.est?.lodging || [];
-    const ecur = d.est?.currency || cur;
+    const ecur = d.est?.currency || tripCur(trip);
     const rest = Math.max(0, (it.nights || 0) - lodgingNights(d));
     return `<div class="bd-lodging"><span class="bd-title">🛏️ Alojamientos estimados</span>
       ${lines.map((l, i) => `<button class="bd-line" data-lodging="${d.id}" data-idx="${i}"><span>${esc(l.name || 'Alojamiento')}</span>

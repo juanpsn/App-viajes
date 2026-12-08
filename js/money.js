@@ -37,15 +37,28 @@ export async function editRates(trip, highlight = []) {
 export const paymentFields = (o, trip, label = 'Precio total') => [
   { name: 'cost', label, type: 'number', step: '0.01', value: o.cost },
   { name: 'currency', label: 'Moneda', type: 'select', options: CURRENCIES, value: o.currency || tripCur(trip) },
-  { name: 'paid', label: 'Pagado hasta ahora', type: 'number', step: '0.01', value: o.paid, placeholder: '0', full: true },
+  { name: 'payments', label: 'Pagos (fecha y monto, en la moneda de arriba)', type: 'payments', full: true,
+    value: hasPayments(o) ? o.payments : Number(o.paid) > 0 ? [{ date: '', amount: Number(o.paid) }] : [] },
 ];
+
+// Pagos con fecha: o.payments = [{ date, amount }] en la moneda de la reserva. "paid" es su suma.
+// Las reservas viejas sólo tienen "paid" (un total sin fecha).
+export const hasPayments = (o) => Array.isArray(o.payments) && o.payments.length > 0;
 
 // Lo pagado: si está marcado "Pagado" y no se cargó monto, se asume el total.
 export const paidOf = (o) => {
   const cost = Number(o.cost) || 0;
-  const paid = o.paid === null || o.paid === undefined || o.paid === '' ? (o.status === 'pagada' ? cost : 0) : Number(o.paid);
+  const raw = hasPayments(o) ? o.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) : o.paid;
+  const paid = raw === null || raw === undefined || raw === '' ? (o.status === 'pagada' ? cost : 0) : Number(raw);
   return Math.min(paid, cost);
 };
+
+// Lista de pagos para mostrar: los que tienen fecha, o un pago sin fecha por lo pagado.
+export function paymentsOf(o) {
+  if (hasPayments(o)) return o.payments.filter((p) => Number(p.amount) > 0).map((p) => ({ date: p.date || '', amount: Number(p.amount) }));
+  const p = paidOf(o);
+  return p > 0 ? [{ date: '', amount: p }] : [];
+}
 export const dueOf = (o) => Math.max(0, (Number(o.cost) || 0) - paidOf(o));
 
 export function payLine(o) {
