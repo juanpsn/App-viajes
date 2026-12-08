@@ -212,6 +212,7 @@ async function renderDestinationDetail({ el, trip, refresh, destId }) {
         ${s.provider ? `<span>${esc(s.provider)}</span>` : ''}
       </div>
       ${s.location ? `<span class="small">📍 ${esc(s.location)}</span>` : ''}
+      ${s.contactName || s.phone ? `<span class="small">👤 ${esc([s.contactName, s.phone].filter(Boolean).join(' · '))}</span>` : ''}
       ${s.notes ? `<span class="small notes">${esc(s.notes)}</span>` : ''}
     </button>`;
   };

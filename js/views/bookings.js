@@ -56,6 +56,15 @@ const statusChip = (s, label) => (s === 'pendiente' ? `<span class="chip warn">$
   : s === 'opcion' ? '<span class="chip muted">Opción</span>'
   : s === 'pagada' ? `<span class="chip ok">${label}</span>` : `<span class="chip">${label}</span>`);
 const codeBtn = (c) => (c ? `<button class="code sm" data-copy="${esc(c)}" title="Copiar">${esc(c)} <span class="small">⧉</span></button>` : '');
+// Contacto del alojamiento: llamar, WhatsApp e Instagram/web
+const contactLinks = (b) => {
+  const digits = String(b.phone || '').replace(/\D/g, '');
+  const site = b.contactLink ? (/instagram\.com/i.test(b.contactLink) ? 'Instagram' : (() => { try { return new URL(b.contactLink).hostname.replace(/^www\./, ''); } catch { return 'Web'; } })()) : '';
+  if (!b.contactName && !digits && !site) return '';
+  return `<div class="contact-row small">${b.contactName ? `<span>👤 ${esc(b.contactName)}</span>` : ''}
+    ${digits ? `<a class="link" href="tel:+${digits}">📞 ${esc(b.phone)}</a><a class="link" target="_blank" rel="noopener" href="https://wa.me/${digits}">WhatsApp ↗</a>` : ''}
+    ${site ? `<a class="link" target="_blank" rel="noopener" href="${esc(b.contactLink)}">${esc(site)} ↗</a>` : ''}</div>`;
+};
 const mapLink = (q) => (q ? `<a class="small link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}">📍 ${esc(q)}</a>` : '');
 // "Montevideo (MVD)" → ciudad + código
 const place = (s) => { const m = String(s || '').match(/^(.*?)\s*\(([A-Z0-9]{3})\)\s*$/); return m ? { city: m[1], code: m[2] } : { city: s || '', code: '' }; };
@@ -121,6 +130,7 @@ function stayCard(b, dest, country) {
     ${b.cost ? `<p class="small muted">${payLine(b)}${n > 1 ? ` · ${fmtMoney(b.cost / n, b.currency)}/noche` : ''}</p>` : ''}
     <div class="tk-foot">${codeBtn(b.code)}</div>
     ${mapLink(b.location)}
+    ${contactLinks(b)}
     ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
     ${docsHtml(b, 'bookings')}
     ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
