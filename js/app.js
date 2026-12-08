@@ -21,7 +21,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.15.1';
+const APP_VERSION = '1.15.2';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>

@@ -108,6 +108,7 @@ export function activityCard(a, children = []) {
       <span class="small muted">${[when || (program ? '' : 'Sin fecha'), program && days.length > 1 ? `${days.length} días` : '', program ? `${children.length} actividades` : '', esc(a.provider || '')].filter(Boolean).join(' · ')}</span></span>
       ${chipFor(a)}</div>
     ${a.cost ? `<span class="small muted">${payLine(a)}</span>` : ''}
+    ${a.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(a.link)}">Abrir enlace ↗</a>` : ''}
     ${a.notes ? `<span class="small notes">${esc(a.notes)}</span>` : ''}
     ${nested}
   </div>`;
