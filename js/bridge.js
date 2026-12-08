@@ -53,6 +53,24 @@ async function gh(path, { method = 'GET', body, raw = false } = {}) {
 
 const enc = (path) => path.split('/').map(encodeURIComponent).join('/');
 
+// Archivos binarios (documentos): bajar como Blob y subir desde un File/Blob
+export async function getBlob(path) {
+  const c = config();
+  const res = await fetch(`${API()}/repos/${c.repo}/contents/${enc(path)}`, {
+    cache: 'no-store',
+    headers: { Authorization: `Bearer ${c.token}`, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`GitHub respondió ${res.status} al bajar el documento`);
+  return res.blob();
+}
+export async function putBlob(path, blob, message) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return retry(() => gh(`contents/${enc(path)}`, { method: 'PUT', body: { message, content: btoa(s) } }));
+}
+
 function b64(text) {
   const bytes = new TextEncoder().encode(text);
   let s = '';
@@ -154,7 +172,7 @@ function schedule(ms = 1500) {
   clearTimeout(timer);
   timer = setTimeout(() => {
     if (!navigator.onLine || !connected()) return;
-    check().then((r) => r.applied.length && notify('applied', r.applied)).catch((e) => notify('error', e));
+    check().then((r) => { if (r.applied.length) notify('applied', r.applied); notify('checked'); }).catch((e) => notify('error', e));
   }, ms);
 }
 

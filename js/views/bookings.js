@@ -1,3 +1,4 @@
+import { docsHtml } from '../docs.js';
 import { repo } from '../repo.js';
 import { form, emptyState, fab, toast, actionSheet } from '../ui.js';
 import { esc, fmtDay, fmtMoney, today, flag } from '../utils.js';
@@ -100,6 +101,7 @@ function ticketCard(b) {
     <div class="tk-foot">${codeBtn(b.code)}${b.baggage ? `<span class="small muted">🧳 ${esc(b.baggage)}</span>` : ''}</div>
     ${b.cost ? `<p class="small muted">${payLine(b)}</p>` : ''}
     ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
+    ${docsHtml(b, 'bookings')}
     ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
   </article>`;
 }
@@ -120,6 +122,7 @@ function stayCard(b, dest, country) {
     <div class="tk-foot">${codeBtn(b.code)}</div>
     ${mapLink(b.location)}
     ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
+    ${docsHtml(b, 'bookings')}
     ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
   </article>`;
 }
@@ -135,6 +138,7 @@ function actCard(a, dest, kids) {
     <span class="small">${whenTxt}${prog && kids.length ? ` · ${kids.length} actividades` : ''}</span>
     ${a.cost ? `<span class="small muted">${payLine(a)}</span>` : ''}
     ${mapLink(a.place)}
+    ${docsHtml(a, 'itinerary')}
     ${a.notes ? `<span class="small notes">${esc(a.notes)}</span>` : ''}
   </article>`;
 }
@@ -148,6 +152,7 @@ function otherCard(b) {
     ${mapLink(b.location)}
     ${b.cost ? `<p class="small muted">${payLine(b)}</p>` : ''}
     ${b.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(b.link)}">Abrir enlace ↗</a>` : ''}
+    ${docsHtml(b, 'bookings')}
     ${b.notes ? `<p class="small notes">${esc(b.notes)}</p>` : ''}
   </article>`;
 }

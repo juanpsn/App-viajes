@@ -3,6 +3,7 @@ import { persistent } from './db.js';
 import { toast, actionSheet, form, confirmBox } from './ui.js';
 import * as sync from './sync.js';
 import * as bridge from './bridge.js';
+import { bindDocs, prefetchDocs } from './docs.js';
 import { editRates } from './money.js';
 import { renderTrips, editTrip } from './views/trips.js';
 import { renderItinerary } from './views/itinerary.js';
@@ -21,7 +22,7 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.15.2';
+const APP_VERSION = '1.16.0';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
 // Rutas: #/  |  #/viaje/<id>/<pestaña>
@@ -272,7 +273,9 @@ sync.startSync((ev) => {
   if (ev === 'changed' && !document.getElementById('sheet').open) route();
   if (ev === 'expired') toast('La sesión de sincronización venció: volvé a entrar desde ⋯');
 });
+bindDocs(() => { if (!document.getElementById('sheet').open) route(); });
 bridge.startBridge((ev, x) => {
+  if (ev === 'checked') { prefetchDocs(); return; }
   if (ev === 'applied') {
     toast(x.length === 1 ? `Claude: ${x[0].note || 'cambio aplicado'} ✓` : `Se aplicaron ${x.length} cambios de Claude ✓`);
     if (!document.getElementById('sheet').open) route();

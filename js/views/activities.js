@@ -1,3 +1,4 @@
+import { docsHtml } from '../docs.js';
 // Actividades: van en el itinerario (con fecha) y en la ficha de su destino.
 // - Tienen tipo (buceo, trekking, museo…), agencia, precio, pagos y estado.
 // - Las "opciones" sirven para comparar alternativas y no cuentan en el presupuesto ni en el itinerario.
@@ -109,6 +110,7 @@ export function activityCard(a, children = []) {
       ${chipFor(a)}</div>
     ${a.cost ? `<span class="small muted">${payLine(a)}</span>` : ''}
     ${a.link ? `<a class="small link" target="_blank" rel="noopener" href="${esc(a.link)}">Abrir enlace ↗</a>` : ''}
+    ${docsHtml(a, 'itinerary')}
     ${a.notes ? `<span class="small notes">${esc(a.notes)}</span>` : ''}
     ${nested}
   </div>`;
