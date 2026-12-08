@@ -70,20 +70,45 @@ async function sha1(text) {
 }
 
 // ---------- Bandeja de cambios ----------
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// GitHub rechaza (409) una escritura que llega pegada a otra en el mismo repo, o si el sha
+// quedó viejo: se reintenta con el sha actual del archivo.
+async function retry(fn, tries = 4) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e) {
+      if (i >= tries - 1 || !/40[39]|422/.test(e.message)) throw e;
+      await wait(800 * (i + 1));
+    }
+  }
+}
+const shaOf = async (path) => (await gh(`contents/${enc(path)}`))?.sha;
+
 async function applyInbox() {
   const list = (await gh('contents/inbox')) || [];
   const files = (Array.isArray(list) ? list : []).filter((f) => f.type === 'file' && f.name.endsWith('.json')).sort((a, b) => a.name.localeCompare(b.name));
-  const applied = [];
+  const applied = [], errors = [];
   for (const f of files) {
-    const text = await gh(`contents/${enc(f.path)}`, { raw: true });
-    let data;
-    try { data = JSON.parse(text); } catch { throw new Error(`${f.name} no es un JSON válido`); }
-    const n = await repo.importAll(data);
-    const at = new Date().toISOString();
-    await putFile(`aplicados/${f.name}`, JSON.stringify({ ...data, appliedAt: at }, null, 1), `Aplicado ${f.name}`);
-    await gh(`contents/${enc(f.path)}`, { method: 'DELETE', body: { message: `Aplicado ${f.name}`, sha: f.sha } });
-    applied.push({ file: f.name, note: data.note || '', changes: n, at });
+    try {
+      const text = await gh(`contents/${enc(f.path)}`, { raw: true });
+      if (text === null) continue; // ya lo movió otro dispositivo
+      let data;
+      try { data = JSON.parse(text); } catch { throw new Error(`${f.name} no es un JSON válido`); }
+      const n = await repo.importAll(data); // aplicar dos veces el mismo archivo no cambia nada
+      const at = new Date().toISOString();
+      // Primero se saca de la bandeja (así no se vuelve a aplicar) y después se guarda en aplicados/
+      await retry(async () => {
+        const sha = await shaOf(f.path);
+        if (sha) await gh(`contents/${enc(f.path)}`, { method: 'DELETE', body: { message: `Aplicado ${f.name}`, sha } });
+      });
+      await retry(async () => putFile(`aplicados/${f.name}`, JSON.stringify({ ...data, appliedAt: at }, null, 1), `Aplicado ${f.name}`, await shaOf(`aplicados/${f.name}`)))
+        .catch(() => { /* la copia en aplicados/ es sólo un registro */ });
+      applied.push({ file: f.name, note: data.note || '', changes: n, at });
+    } catch (e) {
+      errors.push(`${f.name}: ${e.message}`);
+    }
   }
+  if (errors.length && !applied.length) throw new Error(errors.join(' · '));
   return applied;
 }
 
