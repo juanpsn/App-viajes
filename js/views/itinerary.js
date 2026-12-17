@@ -6,6 +6,7 @@ import { lodgingIcon } from './stays.js';
 import { destinationsOn } from './destinations.js';
 import { editActivity, activityIcon, isProgram, programDays, childOrder } from './activities.js';
 import { isTransfer, transferIcon, duration } from './transfers.js';
+import { hasLL, norm, mapsPlace, shortPlace, stayPoint, samePoint, mapsLink, uberLink, bindUber } from '../directions.js';
 
 let lastScrolled = null;
 
@@ -30,6 +31,10 @@ export async function renderItinerary({ el, trip, refresh }) {
     // check-in después de llegar, vida nocturna a la noche, el resto al final.
     const sortKey = (x, dayEntries) => {
       const t = x.time || x.startTime;
+      if (x._t === 'booking' && x.title.startsWith('Check-in')) {
+        const arr = dayEntries.filter((e) => e._t === 'booking' && isTransfer(e) && e.endTime && (!e.endDate || e.endDate === e.startDate)).map((e) => e.endTime).sort().at(-1);
+        if (arr && (!t || arr > t)) return `${arr}~`;
+      }
       if (t) return t;
       if (isProgram(x)) return '';
       if (x._t === 'booking' && x.title.startsWith('Check-out')) return '10:00';
@@ -50,6 +55,41 @@ export async function renderItinerary({ el, trip, refresh }) {
       }).join(' → ');
       return `<a class="chip place" href="#/viaje/${trip.id}/destinos">${label}</a>`;
     };
+    // ── Cómo ir de un lugar al siguiente ──
+    const stays = booked.filter((b) => b.type === 'alojamiento');
+    const sleptAt = (d) => stays.find((b) => b.startDate < d && (b.endDate || '') >= d); // donde se amanece
+    const sleepsAt = (d) => stays.find((b) => b.startDate <= d && (b.endDate || '') > d); // donde se duerme
+    const cityOn = (d) => destinationsOn(dests, d).map((x) => x.name).at(-1) || '';
+    const pointOf = (e, which, d) => {
+      // Traslados: sólo si dice el lugar exacto ("Ciudad (Terminal)"); con la ciudad sola no sirve
+      if (e._t === 'booking' && isTransfer(e)) { const s = which === 'start' ? e.from : e.to; return s && /\(.+\)\s*$/.test(s) ? { label: shortPlace(s), q: mapsPlace(s) } : null; }
+      if (e._t === 'booking' && e.type === 'alojamiento') {
+        if (which === 'start' && e.title.startsWith('Check-out')) return null; // al check-out ya se está ahí
+        const pt = stayPoint(e); return pt && { ...pt, label: e.title.replace(/^Check-(in|out) · /, '') };
+      }
+      if (e._t === 'item' && e.place) { const c = cityOn(d); return { label: e.title, q: !c || norm(e.place).includes(norm(c)) ? e.place : `${e.place}, ${c}` }; }
+      return null;
+    };
+    const goRow = (from, to) => `<div class="go-conn small"><span class="go-line" aria-hidden="true">⋮</span>
+      <span class="go-main muted">${esc(from.label)} → ${esc(to.label)}</span>
+      ${mapsLink(to, from)}${uberLink(to)}</div>`;
+    let carry = null; // dónde se terminó el día anterior (noche de viaje, sin alojamiento)
+    const withMoves = (d, entries) => {
+      let pos = stayPoint(sleptAt(d)) || carry;
+      const out = [];
+      for (const e of entries) {
+        const a = pointOf(e, 'start', d);
+        if (pos && a && !samePoint(pos, a)) out.push(goRow(pos, a));
+        out.push(e);
+        pos = pointOf(e, 'end', d);
+      }
+      const last = entries.at(-1), night = stayPoint(sleepsAt(d));
+      if (last && last._t === 'item' && pos && night && !samePoint(pos, night)) out.push(goRow(pos, { ...night, label: `${night.label} (volver)` }));
+      // Noche sin alojamiento después de llegar en un traslado (p. ej. en una terminal): se sigue desde ahí
+      const lastIsArrival = last && last._t === 'booking' && isTransfer(last) && (!last.endDate || last.endDate === d);
+      carry = !night && lastIsArrival ? pos : null;
+      return out;
+    };
     const dayBlock = (d, idx) => {
       const entries = [
         ...items.filter((i) => i.date === d).map((i) => ({ ...i, _t: 'item' })),
@@ -67,7 +107,7 @@ export async function renderItinerary({ el, trip, refresh }) {
         <div class="day-head"><h3>${days.includes(d) ? `Día ${idx + 1} · ` : ''}${fmtDay(d)}</h3>
           ${d === t ? '<span class="chip">Hoy</span>' : ''}${placeTag(d)}<button class="icon-btn add-day" data-add-day="${d}" aria-label="Agregar">＋</button></div>
         ${bands}
-        ${entries.length ? entries.map((e) => e._t === 'booking'
+        ${entries.length ? withMoves(d, entries).map((e) => typeof e === 'string' ? e : e._t === 'booking'
           ? `<a class="row booking-row" href="#/viaje/${trip.id}/${e.type === 'alojamiento' && e.destinationId ? `destinos/${e.destinationId}` : 'reservas'}"><span class="time">${esc(e.time || '')}</span>
               <span class="row-icon">${isTransfer(e) ? transferIcon(e) : e.type === 'alojamiento' && e.lodgingType ? lodgingIcon(e.lodgingType) : bookingIcon(e.type)}</span><span class="row-main"><span>${esc(e.title)}</span>
               <span class="small muted">${esc([e.provider, isTransfer(e) && e.endTime ? `llega ${e.endTime}` : '', isTransfer(e) ? duration(e) : '', e.code].filter(Boolean).join(' · '))}</span></span></a>`
@@ -90,6 +130,7 @@ export async function renderItinerary({ el, trip, refresh }) {
     if (lastScrolled !== trip.id) { lastScrolled = trip.id; document.getElementById(`d-${t}`)?.scrollIntoView({ block: 'start' }); }
   }
 
+  bindUber(el, async (id, ll) => { const b = bookings.find((x) => x.id === id); if (b) await repo.save('bookings', { ...b, ...ll }); });
   el.querySelectorAll('[data-add]').forEach((b) => {
     b.onclick = async () => { await editActivity(trip, {}, { date: allDays.includes(today()) ? today() : trip.startDate }); refresh(); };
   });

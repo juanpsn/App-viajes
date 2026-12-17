@@ -8,7 +8,7 @@ import { editTransfer, isTransfer, transferIcon, duration } from './transfers.js
 import { editActivity, activityIcon, activityStatusLabel, isProgram, programDays } from './activities.js';
 import { nights, nightsTxt } from './destinations.js';
 import { isLegLocked } from './route.js';
-import { geocode } from '../worldmap.js';
+import { norm, splitPlace, mapsPlace, shortPlace, stayPoint, mapsLink, uberLink, bindUber } from '../directions.js';
 
 export const BOOKING_TYPES = [
   ['vuelo', '✈️ Vuelo'], ['alojamiento', '🏨 Alojamiento'], ['transporte', '🚌 Transporte / ferry'],
@@ -67,31 +67,17 @@ const contactLinks = (b) => {
     ${site ? `<a class="link" target="_blank" rel="noopener" href="${esc(b.contactLink)}">${esc(site)} ↗</a>` : ''}</div>`;
 };
 const mapLink = (q) => (q ? `<a class="small link" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}">📍 ${esc(q)}</a>` : '');
-// ── Cómo llegar (Google Maps) y Uber ──
-const hasLL = (o) => Number.isFinite(o?.lat) && Number.isFinite(o?.lng);
-// "Arraial do Cabo (Rodoviária)" → "Rodoviária, Arraial do Cabo"; "Río (GIG)" → "Aeropuerto GIG, Río"
-const splitPlace = (s) => { const m = String(s || '').match(/^(.*?)\s*\((.+)\)\s*$/); return m ? { city: m[1], spot: m[2] } : { city: String(s || ''), spot: '' }; };
-const mapsPlace = (s) => { const { city, spot } = splitPlace(s); return !spot ? city : /^[A-Z0-9]{3}$/.test(spot) ? `Aeropuerto ${spot}, ${city}` : `${spot}, ${city}`; };
-const dirUrl = (dest, origin) => `https://www.google.com/maps/dir/?api=1${origin ? `&origin=${encodeURIComponent(origin)}` : ''}&destination=${encodeURIComponent(dest)}`;
-const uberUrl = (b) => {
-  const p = new URLSearchParams({ action: 'setPickup', pickup: 'my_location' });
-  if (b.title) p.set('dropoff[nickname]', b.title);
-  if (b.location) p.set('dropoff[formatted_address]', b.location);
-  if (hasLL(b)) { p.set('dropoff[latitude]', String(b.lat)); p.set('dropoff[longitude]', String(b.lng)); }
-  return `https://m.uber.com/ul/?${p}`;
-};
 // Traslado con el que se llega al alojamiento: termina el día del check-in en la ciudad del destino
-const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const arrivalOf = (stay, dest, all) => (dest && stay.startDate ? all.find((t) => isTransfer(t) && t.status !== 'opcion'
   && (t.endDate || t.startDate) === stay.startDate && norm(splitPlace(t.to).city).startsWith(norm(dest.name))) : null);
 function goLinks(b, arrival) {
-  if (!b.location && !hasLL(b)) return '';
-  const target = hasLL(b) ? `${b.lat},${b.lng}` : b.location;
-  const from = arrival ? splitPlace(arrival.to) : null;
+  const to = stayPoint(b);
+  if (!to) return '';
+  const from = arrival ? { q: mapsPlace(arrival.to) } : null;
   return `<div class="contact-row small go-row">
-    ${from ? `<a class="link" target="_blank" rel="noopener" href="${esc(dirUrl(target, mapsPlace(arrival.to)))}">🧭 Desde ${esc(from.spot || from.city)}</a>` : ''}
-    <a class="link" target="_blank" rel="noopener" href="${esc(dirUrl(target))}">🧭 ${from ? 'Desde acá' : 'Cómo llegar'}</a>
-    <a class="link" target="_blank" rel="noopener" data-uber="${b.id}" href="${esc(uberUrl(b))}">🚕 Uber</a></div>`;
+    ${from ? mapsLink(to, from, `🧭 Desde ${esc(shortPlace(arrival.to))}`) : ''}
+    ${mapsLink(to, null, `🧭 ${from ? 'Desde acá' : 'Cómo llegar'}`)}
+    ${uberLink(to)}</div>`;
 }
 // "Montevideo (MVD)" → ciudad + código
 const place = (s) => { const m = String(s || '').match(/^(.*?)\s*\(([A-Z0-9]{3})\)\s*$/); return m ? { city: m[1], code: m[2] } : { city: s || '', code: '' }; };
@@ -269,21 +255,7 @@ export async function renderBookings({ el, trip, refresh }) {
       try { await navigator.clipboard.writeText(b.dataset.copy); toast('Código copiado'); } catch { toast(b.dataset.copy); }
     };
   });
-  el.querySelectorAll('[data-uber]').forEach((a) => {
-    a.onclick = async (e) => {
-      e.stopPropagation();
-      const b = bookings.find((x) => x.id === a.dataset.uber);
-      if (!b || hasLL(b) || !b.location) return; // con coordenadas, el enlace ya sirve
-      e.preventDefault();
-      toast('Ubicando la dirección…');
-      const parts = b.location.split(',').map((x) => x.trim()).filter(Boolean);
-      const hit = await geocode(b.location) || (parts.length > 2 ? await geocode(`${parts[0]} ${parts[1]}, ${parts.at(-1)}`) : null);
-      let url = uberUrl(b);
-      if (hit) { const saved = { ...b, lat: +hit.lat.toFixed(6), lng: +hit.lng.toFixed(6) }; url = uberUrl(saved); repo.save('bookings', saved).catch(() => {}); }
-      else toast('No encontré las coordenadas: Uber abre sólo con la dirección');
-      location.href = url;
-    };
-  });
+  bindUber(el, (id, ll) => { const b = bookings.find((x) => x.id === id); if (b) return repo.save('bookings', { ...b, ...ll }); });
   el.querySelectorAll('article[data-id]').forEach((c) => {
     c.onclick = async (e) => {
       if (e.target.closest('a,button')) return;
