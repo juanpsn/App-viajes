@@ -1,3 +1,4 @@
+import { parseCoords, fmtCoords } from '../worldmap.js';
 // Alojamientos: se guardan como reservas de tipo "alojamiento" vinculadas a un destino
 // (destinationId). Así aparecen en el destino, en Reservas y en el Itinerario sin duplicar datos.
 import { repo } from '../repo.js';
@@ -47,6 +48,7 @@ export async function editStay(trip, dest, s = {}) {
       { name: 'endDate', label: 'Check-out', type: 'date', value: s.endDate || dest?.endDate },
       { name: 'endTime', label: 'Hora check-out', type: 'time', value: s.endTime },
       { name: 'location', label: 'Dirección', value: s.location, full: true },
+      { name: 'coords', label: 'Ubicación (lat, long) · opcional, para Uber', value: fmtCoords(s), full: true, placeholder: 'Ej: -22.9700, -42.0250' },
       { name: 'provider', label: 'Reservado en', value: s.provider, placeholder: 'Booking, Airbnb, directo…' },
       { name: 'code', label: 'Código de reserva', value: s.code },
       { name: 'contactName', label: 'Contacto', value: s.contactName, placeholder: 'Anfitrión o recepción' },
@@ -59,6 +61,10 @@ export async function editStay(trip, dest, s = {}) {
   });
   if (!res) return null;
   if (res.__delete) { await repo.remove('bookings', s.id); return 'deleted'; }
+  const ll = parseCoords(res.coords || '');
+  delete res.coords;
+  if (ll) Object.assign(res, ll);
+  else if ((res.location || '') !== (s.location || '') || s.lat != null) Object.assign(res, { lat: null, lng: null });
   if (res.startDate && res.endDate && res.endDate < res.startDate) [res.startDate, res.endDate] = [res.endDate, res.startDate];
   // Sin destino elegido: se vincula al destino donde cae el check-in.
   if (!res.destinationId && res.startDate) res.destinationId = destinationsOn(dests, res.startDate)[0]?.id || '';
