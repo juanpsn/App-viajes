@@ -133,7 +133,7 @@ async function attach(store, rec) {
 export async function prefetchDocs() {
   if (!bridge.connected() || !navigator.onLine) return;
   const trips = await repo.trips();
-  for (const t of trips) {
+  for (const t of [...trips, { id: '' }]) { // '' = actividades fuera de un viaje
     for (const s of ['bookings', 'itinerary']) {
       for (const r of await repo.list(s, t.id)) {
         for (const d of r.docs || []) {

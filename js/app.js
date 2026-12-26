@@ -10,6 +10,7 @@ import { renderItinerary } from './views/itinerary.js';
 import { renderDestinations } from './views/destinations.js';
 import { renderExpenses } from './views/expenses.js';
 import { renderBookings } from './views/bookings.js';
+import { renderLogs } from './views/logs.js';
 import { renderChecklist } from './views/checklist.js';
 
 const TABS = {
@@ -22,10 +23,10 @@ const TABS = {
 
 const $ = (s) => document.querySelector(s);
 const state = { trip: null };
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.19.0';
 $('#ver').textContent = `Portal Viajes · versión ${APP_VERSION}`;
 
-// Rutas: #/  |  #/viaje/<id>/<pestaña>
+// Rutas: #/  |  #/viaje/<id>/<pestaña>  |  #/registros/<tipo>
 async function route(navigated = false) {
   const [, section, id, tab = 'itinerario', sub] = location.hash.replace(/^#/, '').split('/');
   const el = $('#view');
@@ -46,6 +47,14 @@ async function route(navigated = false) {
     });
     const render = TABS[tab] || renderItinerary;
     await render({ el, trip, refresh: route, sub });
+  } else if (section === 'registros') {
+    state.trip = null;
+    $('#title').textContent = 'Registros';
+    $('#backBtn').hidden = false;
+    $('#backBtn').href = '#/';
+    $('#tabs').hidden = true;
+    $('#ver').hidden = true;
+    await renderLogs({ el, refresh: route, sub: id });
   } else {
     state.trip = null;
     $('#title').textContent = 'Portal Viajes';

@@ -2,6 +2,7 @@ import { repo } from '../repo.js';
 import { form, emptyState, fab, toast } from '../ui.js';
 import { esc, fmtDate, fmtDay, daysUntil, daysBetween, CURRENCIES, fmtMoney, flag } from '../utils.js';
 import { expenseTotal } from './expenses.js';
+import { logsBox } from './logs.js';
 import { planSummary } from '../money.js';
 
 export async function editTrip(trip = {}) {
@@ -92,6 +93,7 @@ export async function renderTrips({ el, refresh }) {
       ${seedBox}${fab('Nuevo viaje')}`;
 
   }
+  el.insertAdjacentHTML('afterbegin', await logsBox());
   el.querySelectorAll('[data-seed]').forEach((b) => {
     b.onclick = async () => { const n = await repo.importAll(seed); toast(`Cargados ${n} registros`); refresh(); };
   });

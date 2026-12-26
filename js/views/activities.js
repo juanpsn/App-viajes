@@ -42,6 +42,9 @@ export async function editActivity(trip, a = {}, defaults = {}) {
   const [dests, acts] = await Promise.all([repo.list('destinations', trip.id), repo.list('itinerary', trip.id)]);
   dests.sort((x, y) => (x.startDate || '9999').localeCompare(y.startDate || '9999'));
   const programs = acts.filter((x) => isProgram(x) && x.id !== a.id && x.status !== 'opcion').sort((x, y) => (x.date || '9999').localeCompare(y.date || '9999'));
+  // Fuera de un viaje (trip.id vacío, ver logs.js): se puede asignar a uno
+  const loose = !trip.id;
+  const trips = loose ? (await repo.trips()).sort((x, y) => (y.startDate || '').localeCompare(x.startDate || '')) : [];
   const parentId = a.parentId ?? defaults.parentId ?? '';
   const parent = programs.find((p) => p.id === parentId);
   const res = await form({
@@ -49,6 +52,7 @@ export async function editActivity(trip, a = {}, defaults = {}) {
     onDelete: a.id ? true : undefined,
     fields: [
       { name: 'title', label: 'Qué', value: a.title, required: true, full: true, placeholder: 'Ej: Fun dives, curso, excursión…' },
+      ...(trips.length ? [{ name: 'tripId', label: 'Viaje', type: 'select', options: [['', '— Fuera de viaje —'], ...trips.map((t) => [t.id, t.name])], value: '', full: true }] : []),
       { name: 'kind', label: 'Tipo', type: 'select', options: ACTIVITY_TYPES, value: a.kind || defaults.kind || parent?.kind || 'otro' },
       { name: 'status', label: 'Estado', type: 'select', options: ACTIVITY_STATUS, value: a.status || defaults.status || parent?.status || 'plan' },
       { name: 'date', label: 'Día', type: 'date', value: a.date ?? defaults.date },
@@ -56,9 +60,9 @@ export async function editActivity(trip, a = {}, defaults = {}) {
       { name: 'endDate', label: 'Hasta (programa de varios días)', type: 'date', value: a.endDate, full: true },
       ...(!parent && !a.parentId ? [{ name: 'isGroup', label: 'Agrupa otras actividades', type: 'select', options: [['no', 'No'], ['si', 'Sí: es un programa, paquete o curso']], value: a.isGroup || isProgram(a) ? 'si' : 'no', full: true }] : []),
       ...(programs.length ? [{ name: 'parentId', label: 'Parte de un programa', type: 'select', options: [['', '— No —'], ...programs.map((p) => [p.id, `${activityIcon(p.kind)} ${p.title}${p.date ? ` (desde ${fmtDay(p.date)})` : ''}`])], value: parentId, full: true }] : []),
-      { name: 'destinationId', label: 'Destino', type: 'select', options: [['', '— Según la fecha —'], ...dests.map((d) => [d.id, d.name])], value: a.destinationId || defaults.destinationId || parent?.destinationId || '' },
+      ...(loose ? [] : [{ name: 'destinationId', label: 'Destino', type: 'select', options: [['', '— Según la fecha —'], ...dests.map((d) => [d.id, d.name])], value: a.destinationId || defaults.destinationId || parent?.destinationId || '' }]),
       { name: 'provider', label: 'Agencia / lugar', value: a.provider ?? (parent && !a.id ? parent.provider : ''), placeholder: 'Ej: College of Diving' },
-      { name: 'place', label: 'Dirección', value: a.place, full: true, placeholder: 'Para el mapa' },
+      { name: 'place', label: loose ? 'Lugar' : 'Dirección', value: a.place, full: true, placeholder: loose ? 'Ej: Cerro Pan de Azúcar' : 'Para el mapa' },
       ...paymentFields(a, trip, parent ? 'Precio extra (vacío = incluido)' : 'Precio'),
       { name: 'link', label: 'Enlace', type: 'url', value: a.link, full: true, placeholder: 'https://…' },
       { name: 'notes', label: 'Notas', type: 'textarea', value: a.notes, full: true },
@@ -75,8 +79,9 @@ export async function editActivity(trip, a = {}, defaults = {}) {
   if (res.endDate && res.date && res.endDate <= res.date) res.endDate = '';
   if (res.parentId) { res.endDate = ''; res.isGroup = false; } // una actividad de un grupo es de un día
   if (!res.destinationId && res.parentId) res.destinationId = programs.find((p) => p.id === res.parentId)?.destinationId || '';
+  if (res.tripId) dests.push(...await repo.list('destinations', res.tripId));
   if (!res.destinationId && res.date) res.destinationId = destinationsOn(dests, res.date)[0]?.id || '';
-  return repo.save('itinerary', { done: false, ...a, parentId: '', ...res, tripId: trip.id });
+  return repo.save('itinerary', { done: false, ...a, parentId: '', ...res, tripId: res.tripId || trip.id });
 }
 
 // ¿La actividad pertenece al destino? (vínculo explícito, o por fecha si no tiene)

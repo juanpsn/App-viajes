@@ -616,3 +616,21 @@ dialog::backdrop { background: rgba(10,20,34,.5); }
 .go-conn .go-line { color: var(--muted); width: 1.2em; text-align: center; }
 .go-conn .go-main { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; font-size: .82rem; }
 .go-conn .link { white-space: nowrap; }
+
+/* Registros de actividades (treckings, buceos, saltos, otras) */
+.group.first { margin-top: 0; }
+.log-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 6px 0 18px; }
+.log-tile { display: grid; justify-items: center; gap: 2px; padding: 10px 4px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); font-size: .8rem; font-weight: 500; }
+.log-tile strong { font: 700 1.5rem/1 var(--display); font-variant-numeric: tabular-nums; }
+.log-ic { font-size: 1.3rem; line-height: 1.2; }
+.log-seg { display: grid; grid-template-columns: repeat(4, auto); margin-bottom: 14px; }
+.log-seg a { padding: 9px 2px; border-radius: 8px; font-size: .84rem; font-weight: 600; color: var(--muted); text-align: center; white-space: nowrap; }
+.log-seg a.on { background: var(--text); color: var(--bg); }
+.log-kinds { margin-bottom: 14px; }
+.log-kinds .chip { padding: 7px 10px; }
+.log-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; }
+.log-item { display: grid; gap: 6px; min-width: 0; }
+.log-item .row { align-items: flex-start; }
+.log-item .chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+.log-todo { margin-top: 18px; }
+.log-todo summary { cursor: pointer; margin: 0 4px 4px; padding: 6px 0; }

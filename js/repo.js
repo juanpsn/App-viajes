@@ -33,6 +33,7 @@ export const repo = {
   },
 
   // Entidades de un viaje: itinerary | expenses | bookings | checklist
+  all: (store) => db.all(store), // de todos los viajes
   list: (store, tripId) => db.byTrip(store, tripId),
   get: (store, id) => db.get(store, id),
   save: (store, obj) => save(store, obj),
